@@ -18,6 +18,7 @@
 
 extern void chassis_task(void* args);
 extern void odometry_task(void* args);
+extern void gimbal_task(void* args);
 
 static constexpr music::tone_t ready_tone[]{
     {4500, 75},
@@ -68,9 +69,11 @@ extern "C" [[noreturn]] void app_entrance(void* args) {
     #endif
 
     // 云台部分
-    #ifdef COMPILE_GIMBAL
-
-    #endif
+#ifdef COMPILE_GIMBAL
+    BSP_ASSERT(os::task::static_create(
+        gimbal_task, nullptr, "gimbal_task", 512, os::task::Priority::HIGH
+    ));
+#endif
 
     for (;;) {
         if (hw_failed == 0) {

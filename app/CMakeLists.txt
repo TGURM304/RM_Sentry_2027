@@ -25,7 +25,9 @@ endfunction()
 file(GLOB_RECURSE SOURCES ${sources} "${CMAKE_CURRENT_SOURCE_DIR}/*.*")
 recursion_include(${CMAKE_CURRENT_SOURCE_DIR})
 
-add_library(app OBJECT ${SOURCES})
+add_library(app OBJECT ${SOURCES}
+        task/gimbal_task.cc
+        task/constnumber.h)
 target_include_directories(app PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 
 target_link_libraries(app PUBLIC components bsp m)
