@@ -21,4 +21,17 @@ static inline float unwrap_angle(float angle, float previous_angle) {
     return previous_angle + wrap_angle(angle - previous_angle);
 }
 
+//现实数据（待标定）（底盘）
+static const float wheel_radius = 0.048f;// 车轮半径
+static const float wheel_offset = 0.240f;// 距离中心距离
+static const float wheel_offset_xy = wheel_offset / sqrt2;// 舵轴横向偏距，约 0.169705627485 m。
+static const float STEER_COUNT_TO_RAD =two_pi / 8192.0f;//底盘刻度转化角度
+static const float RPM_TO_MPS =two_pi * wheel_radius * 187.0f / (60.0f * 3591.0f);//rpm转m/s
+static const float steer_zero[4] = {
+    0.0f, 0.0f, 0.0f, 0.0f
+};//舵轮零点标定 （顺序都是 左前、左后、右后、右前）
+
+static const float drive_direction[4] = {
+    1.0f, 1.0f, 1.0f, 1.0f
+};// 驱动方向修正，沿当前舵向前进为正，取 +1 或 -1。
 #endif // TROBOT_CONSTNUMBER_H
