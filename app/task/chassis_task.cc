@@ -29,6 +29,7 @@ struct WheelState {
     float wheel_speed;   // 方向修正后的轮速，rad/s
     float target_angle; // 目标舵角，rad
     float target_speed; // 目标轮轴角速度，rad/s
+    float zero_angle = 0.0f;   // 舵向编码器零位，rad
 };
 
 // 顺序：左前、左后、右后、右前。
@@ -62,31 +63,46 @@ static void chassis_feedback_update(app::WheelFeedback& feedback) {
     feedback.timestamp = bsp_time_get_ms();
 } //更新轮组反馈
 
-static void wheel_state_update() {
-    wheel_state[0].encoder_angle = front_left_steer.state().angle;
-    wheel_state[1].encoder_angle = rear_left_steer.state().angle;
-    wheel_state[2].encoder_angle = rear_right_steer.state().angle;
-    wheel_state[3].encoder_angle = front_right_steer.state().angle;
+static void wheel_state_update(
+    WheelState& wheel, float angle, float speed, float direction,
+    float vx, float vy
+) {
+    wheel.encoder_angle = angle;
+    wheel.motor_speed = speed;
+    wheel.steer_angle = wrap_angle(wheel.encoder_angle - wheel.zero_angle);
+    wheel.wheel_speed = direction * wheel.motor_speed;
 
-    wheel_state[0].motor_speed = front_left_drive.state().speed;
-    wheel_state[1].motor_speed = rear_left_drive.state().speed;
-    wheel_state[2].motor_speed = rear_right_drive.state().speed;
-    wheel_state[3].motor_speed = front_right_drive.state().speed;
+    wheel.target_speed = sqrtf(vx * vx + vy * vy) / wheel_radius;
 
-    for (int i = 0; i < 4; ++i) {
-        wheel_state[i].steer_angle = wrap_angle(
-            wheel_state[i].encoder_angle - steer_zero[i]
-        );
+    if (vx == 0.0f && vy == 0.0f) {
+        wheel.target_angle = wheel.steer_angle;
+    } else {
+        float angle_error = wrap_angle(atan2f(vy, vx) - wheel.steer_angle);
 
-        wheel_state[i].wheel_speed =
-            drive_direction[i] * wheel_state[i].motor_speed;
+        if (angle_error > half_pi) {
+            angle_error -= pi;
+            wheel.target_speed = -wheel.target_speed;
+        } else if (angle_error <= -half_pi) {
+            angle_error += pi;
+            wheel.target_speed = -wheel.target_speed;
+        }
+
+        wheel.target_angle = wrap_angle(wheel.steer_angle + angle_error);
+
+        if (fabsf(angle_error) >= steer_cos_deadband) {
+            const float cos_angle = fmaxf(0.0f, cosf(angle_error));
+            wheel.target_speed *= cos_angle * cos_angle * cos_angle;
+        }
     }
-} //更新轮组状态
+}//更新轮组状态
 
 [[noreturn]] void chassis_task(void* args) {
     auto& mailbox = *static_cast<os::queue<app::WheelFeedback>*>(args);
     app::WheelFeedback wheel_feedback{};
     chassis_init();
+    for (int i = 0; i < 4; ++i) {
+        wheel_state[i].zero_angle = steer_zero[i];
+    }
     uint32_t last_wake = bsp_time_get_ms();
     float vx = 0.0f; // 向前为正，m/s
     float vy = 0.0f; // 向左为正，m/s
@@ -96,7 +112,37 @@ static void wheel_state_update() {
         chassis_feedback_update(wheel_feedback);
         mailbox.overwrite(wheel_feedback);
         os::task::sleep(1);
-        //更新内部轮组状态
-        wheel_state_update();
+
+        if (fabsf(vx) <= chassis_speed_deadband)
+            vx = 0.0f;
+        if (fabsf(vy) <= chassis_speed_deadband)
+            vy = 0.0f;
+        if (fabsf(wz) <= chassis_wz_deadband)
+            wz = 0.0f;
+        const float rotate = wz * wheel_offset / sqrt2;
+
+        wheel_state_update(
+            wheel_state[0],
+            front_left_steer.state().angle, front_left_drive.state().speed,
+            drive_direction[0], vx - rotate, vy + rotate
+        );
+
+        wheel_state_update(
+            wheel_state[1],
+            rear_left_steer.state().angle, rear_left_drive.state().speed,
+            drive_direction[1], vx - rotate, vy - rotate
+        );
+
+        wheel_state_update(
+            wheel_state[2],
+            rear_right_steer.state().angle, rear_right_drive.state().speed,
+            drive_direction[2], vx + rotate, vy - rotate
+        );
+
+        wheel_state_update(
+            wheel_state[3],
+            front_right_steer.state().angle, front_right_drive.state().speed,
+            drive_direction[3], vx + rotate, vy + rotate
+        );
     }
 }
