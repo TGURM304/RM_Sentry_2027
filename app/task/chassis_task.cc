@@ -8,9 +8,35 @@
 #include "constnumber.h"
 #include "app_config.hpp"
 #include "motor/dm.h"
+#include "utils/msg.h"
+#include "controller/pid.h"
 
 using motor::dji;
 using motor::dm;
+
+struct ChassisCommand {
+    float vx = 0.0f;           // 参考系向前速度，m/s
+    float vy = 0.0f;           // 参考系向左速度，m/s
+    float wz = 0.0f;           // 底盘逆时针角速度，rad/s
+    float relative_yaw = 0.0f; // 底盘相对参考系的逆时针角，rad
+};//云台到底盘
+
+struct ChassisStatus {
+    // 0：有电机未在线；1：八个底盘电机均在线。
+    std::uint8_t motor_ready_flag = 0;
+};//底盘到云台
+
+static msg::can_receiver<ChassisCommand, E_CAN_3, 0x036> chassis_receiver;
+static msg::can_sender<ChassisStatus, E_CAN_3, 0x044> chassis_sender;
+static std::uint8_t motor_ready_flag = 0;
+
+static void send_msg_to_gimbal() {
+    *chassis_sender() = {
+        .motor_ready_flag = motor_ready_flag
+    };
+
+    chassis_sender.send();
+}//发送函数
 
 static dji front_left_drive("fl_drive", dji::M3508, {0x01, E_CAN_1, dji::CURRENT});
 static dji rear_left_drive("rl_drive", dji::M3508, {0x02, E_CAN_1, dji::CURRENT});
@@ -33,7 +59,12 @@ struct WheelState {
 };
 
 // 顺序：左前、左后、右后、右前。
-static WheelState wheel_state[4]{};
+static WheelState wheel_state[4]{}; //轮组整体状态
+static controller::pid drive_speed_pid[4]; // 驱动轮速度环
+static controller::pid steer_angle_pid[4]; // 舵向角度外环
+static controller::pid steer_speed_pid[4]; // 舵向速度内环
+static float drive_current[4]{}; //轮电流原始值
+static float steer_current[4]{}; //舵电流原始值
 
 static void chassis_init() {
     front_left_drive.init();
@@ -45,23 +76,39 @@ static void chassis_init() {
     rear_left_steer.init();
     rear_right_steer.init();
     front_right_steer.init();
-} //初始化电机
+
+    chassis_receiver.init();
+    chassis_sender.init();
+
+    for (int i = 0; i < 4; ++i) {
+        wheel_state[i].zero_angle = steer_zero[i];
+        drive_speed_pid[i].init(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        steer_angle_pid[i].init(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        steer_speed_pid[i].init(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+    }
+} //初始化电机，通信，零点，pid
 
 static void chassis_feedback_update(app::WheelFeedback& feedback) {
-    // 左前、左后、右后、右前，单位 rad。
+    // 左前、左后、右后、右前。
     feedback.steer_angle[0] = front_left_steer.state().angle;
     feedback.steer_angle[1] = rear_left_steer.state().angle;
     feedback.steer_angle[2] = rear_right_steer.state().angle;
     feedback.steer_angle[3] = front_right_steer.state().angle;
 
-    // 减速箱输出轴角速度，单位 rad/s。
     feedback.drive_speed[0] = front_left_drive.state().speed;
     feedback.drive_speed[1] = rear_left_drive.state().speed;
     feedback.drive_speed[2] = rear_right_drive.state().speed;
     feedback.drive_speed[3] = front_right_drive.state().speed;
 
+    for (int i = 0; i < 4; ++i) {
+        feedback.steer_angle[i] =
+            wrap_angle(feedback.steer_angle[i] - steer_zero[i]);
+
+        feedback.drive_speed[i] *= drive_direction[i];
+    }
+
     feedback.timestamp = bsp_time_get_ms();
-} //更新轮组反馈
+}//更新轮组反馈
 
 static void wheel_state_update(
     WheelState& wheel, float angle, float speed, float direction,
@@ -100,10 +147,9 @@ static void wheel_state_update(
     auto& mailbox = *static_cast<os::queue<app::WheelFeedback>*>(args);
     app::WheelFeedback wheel_feedback{};
     chassis_init();
-    for (int i = 0; i < 4; ++i) {
-        wheel_state[i].zero_angle = steer_zero[i];
-    }
-    uint32_t last_wake = bsp_time_get_ms();
+    //uint32_t last_wake = bsp_time_get_ms();
+    uint32_t last_check_time = bsp_time_get_ms();
+    std::uint8_t cout = 0;
     float vx = 0.0f; // 向前为正，m/s
     float vy = 0.0f; // 向左为正，m/s
     float wz = 0.0f; // 俯视逆时针为正，rad/s
@@ -112,6 +158,35 @@ static void wheel_state_update(
         chassis_feedback_update(wheel_feedback);
         mailbox.overwrite(wheel_feedback);
         os::task::sleep(1);
+
+        if (bsp_time_get_ms() - last_check_time >= 100) {
+            motor_ready_flag =
+                bsp_time_get_ms() - front_left_drive.state().timestamp <= 100 &&
+                bsp_time_get_ms() - rear_left_drive.state().timestamp <= 100 &&
+                bsp_time_get_ms() - rear_right_drive.state().timestamp <= 100 &&
+                bsp_time_get_ms() - front_right_drive.state().timestamp <= 100 &&
+                bsp_time_get_ms() - front_left_steer.state().timestamp <= 100 &&
+                bsp_time_get_ms() - rear_left_steer.state().timestamp <= 100 &&
+                bsp_time_get_ms() - rear_right_steer.state().timestamp <= 100 &&
+                bsp_time_get_ms() - front_right_steer.state().timestamp <= 100;
+
+            last_check_time = bsp_time_get_ms();
+        }
+        const auto command = chassis_receiver.state();
+
+
+        if (motor_ready_flag && command.timestamp != 0 &&
+            bsp_time_get_ms() - command.timestamp <= 100) {
+            const float cos_yaw = cosf(command.data.relative_yaw);
+            const float sin_yaw = sinf(command.data.relative_yaw);
+
+            vx = cos_yaw * command.data.vx + sin_yaw * command.data.vy;
+            vy = -sin_yaw * command.data.vx + cos_yaw * command.data.vy;
+            wz = command.data.wz;
+            }
+        else {
+            vx = vy = wz = 0.0f;
+        }
 
         if (fabsf(vx) <= chassis_speed_deadband)
             vx = 0.0f;
@@ -144,5 +219,10 @@ static void wheel_state_update(
             front_right_steer.state().angle, front_right_drive.state().speed,
             drive_direction[3], vx + rotate, vy + rotate
         );
+        cout++;
+        if (cout >= 10) {
+            cout = 0;
+            send_msg_to_gimbal();
+        }
     }
 }
