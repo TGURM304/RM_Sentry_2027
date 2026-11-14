@@ -10,6 +10,7 @@
 #include "motor/dm.h"
 #include "utils/msg.h"
 #include "controller/pid.h"
+#include <cmath>
 
 using motor::dji;
 using motor::dm;
@@ -38,15 +39,15 @@ static void send_msg_to_gimbal() {
     chassis_sender.send();
 }//发送函数
 
-static dji front_left_drive("fl_drive", dji::M3508, {0x01, E_CAN_1, dji::CURRENT});
-static dji rear_left_drive("rl_drive", dji::M3508, {0x02, E_CAN_1, dji::CURRENT});
-static dji rear_right_drive("rr_drive", dji::M3508, {0x03, E_CAN_1, dji::CURRENT});
-static dji front_right_drive("fr_drive", dji::M3508, {0x04, E_CAN_1, dji::CURRENT});
+static dji front_left_drive("fl_drive", dji::M3508, {0x01, E_CAN_1, dji::CURRENT}, 100);
+static dji rear_left_drive("rl_drive", dji::M3508, {0x02, E_CAN_1, dji::CURRENT}, 100);
+static dji rear_right_drive("rr_drive", dji::M3508, {0x03, E_CAN_1, dji::CURRENT}, 100);
+static dji front_right_drive("fr_drive", dji::M3508, {0x04, E_CAN_1, dji::CURRENT}, 100);
 
-static dji front_left_steer("fl_steer", dji::GM6020, {0x01, E_CAN_2, dji::CURRENT});
-static dji rear_left_steer("rl_steer", dji::GM6020, {0x02, E_CAN_2, dji::CURRENT});
-static dji rear_right_steer("rr_steer", dji::GM6020, {0x03, E_CAN_2, dji::CURRENT});
-static dji front_right_steer("fr_steer", dji::GM6020, {0x04, E_CAN_2, dji::CURRENT});
+static dji front_left_steer("fl_steer", dji::GM6020, {0x01, E_CAN_2, dji::CURRENT}, 100);
+static dji rear_left_steer("rl_steer", dji::GM6020, {0x02, E_CAN_2, dji::CURRENT}, 100);
+static dji rear_right_steer("rr_steer", dji::GM6020, {0x03, E_CAN_2, dji::CURRENT}, 100);
+static dji front_right_steer("fr_steer", dji::GM6020, {0x04, E_CAN_2, dji::CURRENT}, 100);
 
 struct WheelState {
     float encoder_angle; // 舵向编码器角，rad
@@ -219,6 +220,54 @@ static void wheel_state_update(
             front_right_steer.state().angle, front_right_drive.state().speed,
             drive_direction[3], vx + rotate, vy + rotate
         );
+
+        const float steer_speed[4] = {
+            front_left_steer.state().speed,
+            rear_left_steer.state().speed,
+            rear_right_steer.state().speed,
+            front_right_steer.state().speed
+        };
+
+        for (int i = 0; i < 4; ++i) {
+            drive_current[i] = drive_speed_pid[i].update(
+                wheel_state[i].wheel_speed,
+                wheel_state[i].target_speed
+            ) * drive_direction[i];
+
+            const float angle_error = wrap_angle(
+                wheel_state[i].target_angle - wheel_state[i].steer_angle
+            );
+
+            const float target_steer_speed = steer_angle_pid[i].update(
+                0.0f, angle_error
+            );
+
+            steer_current[i] = steer_speed_pid[i].update(
+                steer_speed[i], target_steer_speed
+            );
+        }
+
+        if (!motor_ready_flag || command.timestamp == 0 ||bsp_time_get_ms() - command.timestamp > 100)
+            {
+            for (int i = 0; i < 4; ++i) {
+                drive_speed_pid[i].clear();
+                steer_angle_pid[i].clear();
+                steer_speed_pid[i].clear();
+
+                drive_current[i] = steer_current[i] = 0.0f;
+            }
+    }//检测电机在线超时，上版发送是否超时，不满足pid清空，输出0
+
+        front_left_drive.update(drive_current[0]);
+        rear_left_drive.update(drive_current[1]);
+        rear_right_drive.update(drive_current[2]);
+        front_right_drive.update(drive_current[3]);
+
+        front_left_steer.update(steer_current[0]);
+        rear_left_steer.update(steer_current[1]);
+        rear_right_steer.update(steer_current[2]);
+        front_right_steer.update(steer_current[3]);
+
         cout++;
         if (cout >= 10) {
             cout = 0;
