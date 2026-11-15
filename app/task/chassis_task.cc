@@ -11,6 +11,8 @@
 #include "utils/msg.h"
 #include "controller/pid.h"
 #include <cmath>
+#include "ins/ins.h"
+#include "utils/vofa.h"
 
 using motor::dji;
 using motor::dm;
@@ -35,7 +37,6 @@ static void send_msg_to_gimbal() {
     *chassis_sender() = {
         .motor_ready_flag = motor_ready_flag
     };
-
     chassis_sender.send();
 }//发送函数
 
@@ -66,6 +67,26 @@ static controller::pid steer_angle_pid[4]; // 舵向角度外环
 static controller::pid steer_speed_pid[4]; // 舵向速度内环
 static float drive_current[4]{}; //轮电流原始值
 static float steer_current[4]{}; //舵电流原始值
+
+static inline void send_steer_vofa(float target_speed, float angle_error) {
+    vofa::send(
+        E_UART_1,
+        front_left_steer.state().speed, // 速度环实际值，rad/s
+        target_speed,                  // 速度环目标值，rad/s
+        front_left_steer.output,        // 最终下发的原始电流指令
+        angle_error,                   // 舵角误差，rad
+        0.0f                           // 零误差参考
+    );
+}//6020调试
+
+static inline void send_drive_vofa() {
+    vofa::send(
+        E_UART_1,
+        wheel_state[0].wheel_speed,     // 速度环实际值，rad/s
+        wheel_state[0].target_speed,    // 速度环目标值，rad/s
+        front_left_drive.output        // 最终下发的原始电流指令
+    );
+}//3508调试
 
 static void chassis_init() {
     front_left_drive.init();
@@ -175,19 +196,21 @@ static void wheel_state_update(
         }
         const auto command = chassis_receiver.state();
 
-
         if (motor_ready_flag && command.timestamp != 0 &&
             bsp_time_get_ms() - command.timestamp <= 100) {
-            const float cos_yaw = cosf(command.data.relative_yaw);
-            const float sin_yaw = sinf(command.data.relative_yaw);
+            // 实际角速度 rad/s × 补偿时间 s，得到角度补偿 rad。
+            const float relative_yaw = command.data.relative_yaw +
+                ins::state().gyro[2] * rotation_compensation_time;
+            
+            const float cos_yaw = cosf(relative_yaw);
+            const float sin_yaw = sinf(relative_yaw);
 
             vx = cos_yaw * command.data.vx + sin_yaw * command.data.vy;
             vy = -sin_yaw * command.data.vx + cos_yaw * command.data.vy;
             wz = command.data.wz;
+            } else {
+                vx = vy = wz = 0.0f;
             }
-        else {
-            vx = vy = wz = 0.0f;
-        }
 
         if (fabsf(vx) <= chassis_speed_deadband)
             vx = 0.0f;
@@ -228,23 +251,23 @@ static void wheel_state_update(
             front_right_steer.state().speed
         };
 
+        float target_steer_speed[4]{};
+        float angle_error[4]{};
+
         for (int i = 0; i < 4; ++i) {
             drive_current[i] = drive_speed_pid[i].update(
                 wheel_state[i].wheel_speed,
                 wheel_state[i].target_speed
             ) * drive_direction[i];
 
-            const float angle_error = wrap_angle(
-                wheel_state[i].target_angle - wheel_state[i].steer_angle
-            );
+            angle_error[i] = wrap_angle(
+            wheel_state[i].target_angle - wheel_state[i].steer_angle);
 
-            const float target_steer_speed = steer_angle_pid[i].update(
-                0.0f, angle_error
-            );
+            target_steer_speed[i] = steer_angle_pid[i].update(
+                0.0f, angle_error[i]);
 
             steer_current[i] = steer_speed_pid[i].update(
-                steer_speed[i], target_steer_speed
-            );
+                steer_speed[i], target_steer_speed[i]);
         }
 
         if (!motor_ready_flag || command.timestamp == 0 ||bsp_time_get_ms() - command.timestamp > 100)
@@ -253,10 +276,10 @@ static void wheel_state_update(
                 drive_speed_pid[i].clear();
                 steer_angle_pid[i].clear();
                 steer_speed_pid[i].clear();
-
                 drive_current[i] = steer_current[i] = 0.0f;
+                target_steer_speed[i] = 0.0f;
             }
-    }//检测电机在线超时，上版发送是否超时，不满足pid清空，输出0
+    }//检测电机在线超时，上版发送是否超时，不满足pid清空，输出,目标清零
 
         front_left_drive.update(drive_current[0]);
         rear_left_drive.update(drive_current[1]);
@@ -273,5 +296,7 @@ static void wheel_state_update(
             cout = 0;
             send_msg_to_gimbal();
         }
+        send_steer_vofa(target_steer_speed[0], angle_error[0]);
+        // send_drive_vofa();
     }
 }
