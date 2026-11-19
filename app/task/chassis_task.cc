@@ -1,33 +1,21 @@
 //
 // Created by Interweave on 2026/11/3.
 //
-
+#include "app_config.hpp"
+#include "app_msg_def.h"
 #include "utils/os.h"
 #include "bsp/time.h"
 #include "motor/dji.h"
 #include "constnumber.h"
-#include "app_config.hpp"
 #include "motor/dm.h"
 #include "utils/msg.h"
 #include "controller/pid.h"
 #include <cmath>
 #include "ins/ins.h"
 #include "utils/vofa.h"
-
+#ifdef COMPILE_CHASSIS
 using motor::dji;
 using motor::dm;
-
-struct ChassisCommand {
-    float vx = 0.0f;           // 参考系向前速度，m/s
-    float vy = 0.0f;           // 参考系向左速度，m/s
-    float wz = 0.0f;           // 底盘逆时针角速度，rad/s
-    float relative_yaw = 0.0f; // 底盘相对参考系的逆时针角，rad
-};//云台到底盘
-
-struct ChassisStatus {
-    // 0：有电机未在线；1：八个底盘电机均在线。
-    std::uint8_t motor_ready_flag = 0;
-};//底盘到云台
 
 static msg::can_receiver<ChassisCommand, E_CAN_3, 0x036> chassis_receiver;
 static msg::can_sender<ChassisStatus, E_CAN_3, 0x044> chassis_sender;
@@ -300,3 +288,4 @@ static void wheel_state_update(
         // send_drive_vofa();
     }
 }
+#endif
