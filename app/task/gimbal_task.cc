@@ -12,6 +12,7 @@
 #include "ins/ins.h"
 #include "controller/pid.h"
 #include <cmath>
+#include "excitation.h"
 #include <algorithm>
 #ifdef COMPILE_GIMBAL
 
@@ -99,16 +100,36 @@ static void gimbal_init() {
     float pitch_target_angle = imu.pitch;
     float big_yaw_target_angle = big_yaw.state().pos;
 
-    float fric_left_target_speed = 0.0f;  // rad/s
-    float fric_right_target_speed = 0.0f; // rad/s
-    float feeder_target_speed = 0.0f;     // rad/s
-
     // 前馈预留，暂不参与计算。
     float pitch_speed_feedforward = 0.0f;
     float pitch_accel_feedforward = 0.0f;
     float pitch_gravity_feedforward = 0.0f; //控制单位尽量采用力矩，pitch轴前馈
 
     uint8_t cont = 0;
+
+    [[maybe_unused]] yaw_sweep_t big_yaw_sweep = {
+        .state = {},
+        .amplitude_low = 0.0f, // N·m，低于 5 Hz
+        .amplitude = 0.0f      // N·m，5 Hz 及以上
+    };
+
+    [[maybe_unused]] yaw_sweep_t small_yaw_sweep = {
+        .state = {},
+        .amplitude_low = 0.0f, // 原始电流控制值，低于 5 Hz
+        .amplitude = 0.0f      // 原始电流控制值，5 Hz 及以上
+    };
+
+    [[maybe_unused]] pitch_sweep_t pitch_sweep_data = {
+        .state = {},
+        .amplitude = 0.0f      // rad
+    };
+
+    [[maybe_unused]] const float pitch_sweep_center = pitch_target_angle;
+    //扫频测试使用
+
+    [[maybe_unused]] float test_yaw_speed = 0.0f;   // rad/s
+    [[maybe_unused]] float test_pitch_speed = 0.0f; // rad/s
+
     for (;;) {
         const auto remote = rc::dr16::state();
         const auto big_yaw_feedback = big_yaw.state();
@@ -118,6 +139,10 @@ static void gimbal_init() {
         float chassis_vy = 0.0f;
         float chassis_wz = 0.0f;
 
+        float fric_left_target_speed = 0.0f;  // rad/s
+        float fric_right_target_speed = 0.0f; // rad/s
+        float feeder_target_speed = 0.0f;     // rad/s
+
         if (remote.s_r == 0 && remote.timestamp != 0 &&
                     bsp_time_get_ms() - remote.timestamp <= 100)
             {
@@ -125,15 +150,29 @@ static void gimbal_init() {
             small_yaw_target_angle -= remote.rc_r[0] * 0.013f * 0.001;
             pitch_target_angle += remote.rc_r[1] * 0.0044f * 0.001;//云台控制
 
+            // 速度测试：沿用现有摇杆方向和灵敏度，不积分为角度。
+            test_yaw_speed = -remote.rc_r[0] * 0.013f;
+            test_pitch_speed = remote.rc_r[1] * 0.0044f;
+
             chassis_vx = remote.rc_l[1] / 660.0f;
             chassis_vy = -remote.rc_l[0] / 660.0f;//速度控制，1m/s
-
             chassis_wz = -remote.reserved / 660.0f;
+
+            if (remote.s_l == 1) {
+                fric_left_target_speed = 33.0f;
+                fric_right_target_speed = -33.0f;
+                feeder_target_speed = -4.0f;
+            }
             }
 
-        float pitch_target_speed =
-           pitch_angle_pid.update(imu.pitch, pitch_target_angle)
-           + pitch_speed_feedforward;
+        float pitch_target_speed = pitch_angle_pid.update(
+           imu.pitch,
+           pitch_target_angle
+           // pitch_sweep_center + pitch_sweep(&pitch_sweep_data)
+       ) + pitch_speed_feedforward;
+
+        // pitch 遥控速度测试：取消下一行注释，覆盖角度环给出的速度目标。
+        // pitch_target_speed = test_pitch_speed;
 
         float pitch_output = pitch_speed_pid.update(imu.gyro[1], pitch_target_speed);
 
@@ -143,20 +182,35 @@ static void gimbal_init() {
                 + pitch_accel_feedforward
                 + pitch_gravity_feedforward
         );
+        //pitch控制以及计算
 
         float small_yaw_target_speed = small_yaw_angle_pid.update(
            0.0f, std::remainder(small_yaw_target_angle - imu.yaw_total_angle, 6.2831853f)
        );
+
+        // 小 yaw 遥控速度测试。
+        // small_yaw_target_speed = test_yaw_speed;
+
         float small_yaw_output = small_yaw_speed_pid.update(imu.gyro[2], small_yaw_target_speed);
 
+        // 小 yaw 电流扫频：测试时取消下一行注释，临时覆盖 PID 输出。
+        // small_yaw_output = gm6020_sweep(&small_yaw_sweep);
         small_yaw.update(small_yaw_output);
+        //小yaw控制以及计算
 
         float big_yaw_target_speed = big_yaw_angle_pid.update(
            0.0f, std::remainder(big_yaw_target_angle - big_yaw_feedback.pos, 6.2831853f)
        );
+
+        // 大 yaw 遥控速度测试。
+        // big_yaw_target_speed = test_yaw_speed;
+        
         float big_yaw_output = big_yaw_speed_pid.update(big_yaw_feedback.vel, big_yaw_target_speed);
 
+        // 大 yaw 力矩扫频：测试时取消下一行注释，临时覆盖 PID 输出。
+        // big_yaw_output = dm4310_sweep(&big_yaw_sweep);
         big_yaw.control(0, 0, 0, 0, big_yaw_output);
+        //大yaw控制以及计算
 
         fric_left.update(
             fric_left_speed_pid.update(fric_left.state().speed, fric_left_target_speed)
@@ -167,6 +221,7 @@ static void gimbal_init() {
         feeder.update(
             feeder_speed_pid.update(feeder.state().speed, feeder_target_speed)
         );
+        //发射机构控制以及计算
 
         cont++;
 
@@ -180,12 +235,14 @@ static void gimbal_init() {
             };
             chassis_sender.send();
         }
-        if (++cont >= 2) {
-            cont = 0;
 
+        if (cont % 2 == 0) {
             vofa::send(
                 E_UART_1,
-                remote.rc_l[0]
+                big_yaw_feedback.pos,
+                small_yaw.state().angle,
+                pitch.state().pos,
+                imu.pitch
             );
         }
 
