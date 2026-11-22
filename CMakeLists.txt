@@ -89,7 +89,7 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
 add_custom_target(flash_and_verify
     COMMAND openocd
-        -f ${CMAKE_CURRENT_LIST_DIR}/stlink.cfg
+        -f ${CMAKE_CURRENT_LIST_DIR}/daplink.cfg
         -c "init"
         -c "reset halt"
         -c "program $<TARGET_FILE:${CMAKE_PROJECT_NAME}> verify reset exit"

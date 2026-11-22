@@ -5,15 +5,18 @@
 #include "bsp/bsp.h"
 #include "bsp/led.h"
 #include "bsp/time.h"
-
+#include "bsp/can.h"
 #include "bsp/buzzer.h"
+
 #include "ins/ins.h"
 #include "music/music.h"
 #include "rc/dr16.h"
 #include "rc/ht10.h"
+#include "power_meter/power_meter.h"
 #include "utils/logger.h"
 #include "utils/os.h"
 #include "utils/terminal.h"
+
 #include "../include/app_config.hpp"
 
 extern void chassis_task(void* args);
@@ -39,6 +42,7 @@ extern "C" [[noreturn]] void app_entrance(void* args) {
     // terminal::init(E_UART_1);
     // rc::dr16::init(E_UART_5);
     // rc::ht10::init(E_UART_5);
+    // power_meter::init(E_CAN_1);
 
     if ((hw_failed & BSP_HW_IMU) != 0) {
         while (bsp_imu_init() != BSP_STATUS_OK) {
