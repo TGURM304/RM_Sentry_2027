@@ -20,6 +20,7 @@
 #include "../include/app_config.hpp"
 
 extern void chassis_task(void* args);
+extern void gimbal_task(void* args);
 extern void odometry_task(void* args);
 
 static constexpr music::tone_t ready_tone[]{
@@ -60,25 +61,29 @@ extern "C" [[noreturn]] void app_entrance(void* args) {
     music::play_blocking(ready_tone);
 
     // 底盘部分
-    #ifdef COMPILE_CHASSIS
+#ifdef COMPILE_CHASSIS
     static os::queue<app::WheelFeedback> wheel_mailbox(1);
     BSP_ASSERT(os::task::static_create(
         chassis_task, &wheel_mailbox, "chassis_task", 512, os::task::Priority::HIGH
     ));
 
     BSP_ASSERT(os::task::static_create(
-        odometry_task, &wheel_mailbox, "odometry_task", 512, os::task::Priority::HIGH
+        odometry_task, &wheel_mailbox, "odometry_task", 512, os::task::Priority::MEDIUM
     ));
-    #endif
+#endif
 
     // 云台部分
-    #ifdef COMPILE_GIMBAL
+#ifdef COMPILE_GIMBAL
 
-    #endif
+    BSP_ASSERT(os::task::static_create(
+        gimbal_task, nullptr,"gimbal_task", 512, os::task::Priority::HIGH
+    ));
+
+#endif
 
     for (;;) {
         if (hw_failed == 0) {
-            bsp_led_set_hsv(static_cast<float>(bsp_time_get_ms() % 3000) / 3000.0f, 1.0f, 0.3f);
+            bsp_led_set_hsv(static_cast<float>(bsp_time_get_ms() % 1000) / 3000.0f, 1.0f, 0.3f);
         }
         bsp_iwdg_refresh();
         os::task::sleep(5);
