@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include "bsp/def.h"
 
@@ -16,7 +17,11 @@ extern "C" {
 /**
  * 初始化 usb
  */
-void bsp_usb_init();
+bsp_status_t bsp_usb_init(void);
+
+typedef void (*bsp_usb_cdc_callback_t)(const uint8_t *data, size_t len);
+bsp_status_t bsp_usb_cdc_set_callback(bsp_usb_cdc_callback_t callback);
+uint32_t bsp_usb_cdc_session(void);
 
 /**
  * 使用 usb cdc 发送
