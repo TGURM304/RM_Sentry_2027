@@ -50,7 +50,7 @@
 /* #define EF_USING_IAP */
 
 /* using save log function */
-/* #define EF_USING_LOG */
+#define EF_USING_LOG
 
 /* The minimum size of flash erasure. May be a flash sector size. */
 #define EF_ERASE_MIN_SIZE         4096 /* @note you must define it for a value */
@@ -90,7 +90,7 @@
 #define ENV_AREA_SIZE             (2 * EF_ERASE_MIN_SIZE)  /* @note you must define it for a value if you used ENV */
 
 /* saved log area size */
-#define LOG_AREA_SIZE             (10 * EF_ERASE_MIN_SIZE) /* @note you must define it for a value if you used log */
+#define LOG_AREA_SIZE             (256 * EF_ERASE_MIN_SIZE) /* 1 MiB ring log */
 
 /* print debug information of flash */
 #define PRINT_DEBUG

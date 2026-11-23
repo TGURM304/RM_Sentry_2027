@@ -2,10 +2,10 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "bsp/usb.h"
+#include "bsp/serial.h"
 
 typedef struct {
-    uint8_t buffer[BSP_USB_CDC_BUFFER_SIZE + sizeof(uint16_t)];
+    uint8_t buffer[BSP_SERIAL_BUFFER_SIZE + sizeof(uint16_t)];
     uint16_t head;
     uint16_t tail;
     uint16_t used;

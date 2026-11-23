@@ -42,8 +42,14 @@ target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -Wl,-u,_printf_float
 )
 
+option(TROBOT_ENABLE_SYSTEMVIEW "Enable SEGGER SystemView tracing" OFF)
 add_subdirectory(bsp)
-target_link_libraries(FreeRTOS PUBLIC bsp)
+if(TROBOT_ENABLE_SYSTEMVIEW)
+    target_link_libraries(FreeRTOS PRIVATE bsp::segger_config)
+    target_compile_options(FreeRTOS PRIVATE
+        "$<$<COMPILE_LANGUAGE:C>:-include${CMAKE_CURRENT_SOURCE_DIR}/bsp/internal/segger/freertos_trace_config.h>"
+    )
+endif()
 message(STATUS "BSP Loaded")
 
 add_subdirectory(components)

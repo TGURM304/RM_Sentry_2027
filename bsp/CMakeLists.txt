@@ -2,16 +2,23 @@ cmake_minimum_required(VERSION 3.22)
 project(bsp VERSION 0.0.1 LANGUAGES C CXX ASM)
 
 if(TARGET USB_Device_Library)
-    message(FATAL_ERROR "Disable CubeMX USB_DEVICE and OTG_HS IRQ handler generation for CherryUSB.")
+    message(FATAL_ERROR
+        "CherryUSB requires the STM32Cube USB_DEVICE middleware to be disabled. "
+        "Disable USB_DEVICE and OTG_HS IRQ handler generation in CubeMX, then regenerate the project."
+    )
 endif()
+
 set(CHERRYUSB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cherryusb")
+
+add_subdirectory(third_party/segger)
 
 file(GLOB_RECURSE SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cc"
     "${CMAKE_CURRENT_SOURCE_DIR}/flash/*.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/segger/*.c"
-    "${CMAKE_CURRENT_SOURCE_DIR}/segger/*.S"
+)
+
+list(APPEND SOURCES
     "${CHERRYUSB_DIR}/core/usbd_core.c"
     "${CHERRYUSB_DIR}/class/cdc/usbd_cdc_acm.c"
     "${CHERRYUSB_DIR}/port/dwc2/usb_dc_dwc2.c"
@@ -21,20 +28,28 @@ file(GLOB_RECURSE SOURCES
 add_library(bsp STATIC ${SOURCES})
 target_include_directories(bsp
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/segger>
-    PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/segger/Config>
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/internal
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/internal/cherryusb
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/flash/w25q64
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/flash/easyflash
+    PRIVATE ${CHERRYUSB_DIR}
     PRIVATE ${CHERRYUSB_DIR}/common
     PRIVATE ${CHERRYUSB_DIR}/core
     PRIVATE ${CHERRYUSB_DIR}/class/cdc
+    PRIVATE ${CHERRYUSB_DIR}/class/msc
     PRIVATE ${CHERRYUSB_DIR}/class/hub
     PRIVATE ${CHERRYUSB_DIR}/port/dwc2
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/internal/cherryusb
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/internal
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/flash/w25q64
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/flash/easyflash
 )
 
-target_link_libraries(bsp PUBLIC stm32cubemx m)
+target_compile_definitions(bsp PUBLIC
+    USB_CDC_COUNT=1
+    USB_WINUSB_ENABLE=0
+)
+
+target_link_libraries(bsp
+    PUBLIC stm32cubemx m
+    PRIVATE bsp::segger bsp::segger_config
+)
 
 set_target_properties(bsp PROPERTIES
         C_STANDARD 17

@@ -12,7 +12,7 @@ namespace host_serial {
     static std::uint32_t session{}, last_rx{}, idle_ms{};
 
     static void sync_session() {
-        const auto current = bsp_usb_cdc_session();
+        const auto current = bsp_serial_session(E_USB_CDC_0);
         if (session == current) return;
         session = current;
         queue.used = 0;
@@ -66,9 +66,9 @@ namespace host_serial {
         return finish(port, 50 + 12000u * BSP_UART_BUFFER_SIZE / baudrate, ok);
     }
 
-    bool init(host_cdc_port port) {
+    bool init(bsp_serial_t port) {
         if (port != E_USB_CDC_0 || !claim()) return false;
-        const bool ok = bsp_usb_init() == BSP_STATUS_OK &&
+        const bool ok = bsp_usb_cdc_count() != 0 &&
             bsp_usb_cdc_set_callback(cdc_input) == BSP_STATUS_OK;
         return finish(port, 50, ok);
     }

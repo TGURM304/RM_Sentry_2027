@@ -29,7 +29,18 @@
 #include <easyflash.h>
 #include <stdarg.h>
 
+#include "bsp/bsp.h"
+#include "bsp/flash_internal.h"
 #include "w25q64.h"
+
+#define EASYFLASH_AREA_END (EF_START_ADDR + ENV_AREA_SIZE + LOG_AREA_SIZE)
+#define FLASH_BLOCK_ERASE_SIZE (64U * 1024U)
+
+static bool flash_range_valid(uint32_t addr, size_t size) {
+    return size > 0 && addr < EASYFLASH_AREA_END &&
+           size <= EASYFLASH_AREA_END - addr &&
+           EASYFLASH_AREA_END <= W25Qxx_FlashSize;
+}
 
 /* default environment variables set for user */
 static const ef_env default_env_set[] = {
@@ -50,7 +61,9 @@ EfErrCode ef_port_init(ef_env const **default_env, size_t *default_env_size) {
     *default_env = default_env_set;
     *default_env_size = sizeof(default_env_set) / sizeof(default_env_set[0]);
 
-    OSPI_W25Qxx_Init();
+    if (OSPI_W25Qxx_Init() != OSPI_W25Qxx_OK) {
+        result = EF_ENV_INIT_FAILED;
+    }
 
     return result;
 }
@@ -65,13 +78,12 @@ EfErrCode ef_port_init(ef_env const **default_env, size_t *default_env_size) {
  *
  * @return result
  */
-EfErrCode ef_port_read(uint32_t addr, uint32_t *buf, size_t size) {
-    EfErrCode result = EF_NO_ERR;
+EfErrCode ef_port_read(uint32_t addr, void *buf, size_t size) {
+    if (buf == NULL || !flash_range_valid(addr, size)) return EF_READ_ERR;
 
-    /* You can add your code under here. */
-    result = OSPI_W25Qxx_ReadBuffer((uint8_t *) buf, addr, size) == OSPI_W25Qxx_OK ? EF_NO_ERR : EF_READ_ERR;
-
-    return result;
+    if (OSPI_W25Qxx_ReadBuffer(buf, addr, size) != OSPI_W25Qxx_OK) return EF_READ_ERR;
+    if (bsp_flash_initializing) bsp_iwdg_refresh();
+    return EF_NO_ERR;
 }
 
 /**
@@ -85,22 +97,31 @@ EfErrCode ef_port_read(uint32_t addr, uint32_t *buf, size_t size) {
  * @return result
  */
 EfErrCode ef_port_erase(uint32_t addr, size_t size) {
-    EfErrCode result = EF_NO_ERR;
-
-    /* make sure the start address is a multiple of EF_ERASE_MIN_SIZE */
-    EF_ASSERT(addr % EF_ERASE_MIN_SIZE == 0);
-
-    /* You can add your code under here. */
-    size_t erased_size = 0;
-    while (erased_size < size) {
-        if (OSPI_W25Qxx_SectorErase(addr + erased_size)) {
-            result = EF_ERASE_ERR;
-            break;
-        }
-        erased_size += EF_ERASE_MIN_SIZE;
+    if (!flash_range_valid(addr, size) || addr % EF_ERASE_MIN_SIZE != 0 ||
+        size % EF_ERASE_MIN_SIZE != 0) {
+        return EF_ERASE_ERR;
     }
 
-    return result;
+    uint32_t erase_addr = addr;
+    size_t remaining = size;
+    while (remaining > 0) {
+        size_t erase_size = EF_ERASE_MIN_SIZE;
+        int8_t result;
+        if (erase_addr % FLASH_BLOCK_ERASE_SIZE == 0 &&
+            remaining >= FLASH_BLOCK_ERASE_SIZE) {
+            result = OSPI_W25Qxx_BlockErase_64K(erase_addr);
+            erase_size = FLASH_BLOCK_ERASE_SIZE;
+        } else {
+            result = OSPI_W25Qxx_SectorErase(erase_addr);
+        }
+        if (result != OSPI_W25Qxx_OK) return EF_ERASE_ERR;
+
+        erase_addr += erase_size;
+        remaining -= erase_size;
+        bsp_iwdg_refresh();
+    }
+
+    return EF_NO_ERR;
 }
 /**
  * Write data to flash.
@@ -114,30 +135,24 @@ EfErrCode ef_port_erase(uint32_t addr, size_t size) {
  * @return result
  */
 EfErrCode ef_port_write(uint32_t addr, const uint32_t *buf, size_t size) {
-    EfErrCode result = EF_NO_ERR;
-    
-    /* You can add your code under here. */
-    result = OSPI_W25Qxx_WriteBuffer((uint8_t *)buf, addr, size) == OSPI_W25Qxx_OK ? EF_NO_ERR : EF_WRITE_ERR;
+    if (buf == NULL || !flash_range_valid(addr, size)) return EF_WRITE_ERR;
 
-    return result;
+    return OSPI_W25Qxx_WriteBuffer((uint8_t *) buf, addr, size) == OSPI_W25Qxx_OK ?
+        EF_NO_ERR : EF_WRITE_ERR;
 }
 
 /**
  * lock the ENV ram cache
  */
 void ef_port_env_lock(void) {
-    
-    /* You can add your code under here. */
-    
+    bsp_flash_internal_lock();
 }
 
 /**
  * unlock the ENV ram cache
  */
 void ef_port_env_unlock(void) {
-    
-    /* You can add your code under here. */
-    
+    bsp_flash_internal_unlock();
 }
 
 
