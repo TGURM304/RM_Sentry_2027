@@ -15,10 +15,11 @@ add_subdirectory(third_party/segger)
 file(GLOB_RECURSE SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cc"
-    "${CMAKE_CURRENT_SOURCE_DIR}/flash/*.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/easyflash/*.c"
 )
 
 list(APPEND SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/internal/w25q64/w25q64.c"
     "${CHERRYUSB_DIR}/core/usbd_core.c"
     "${CHERRYUSB_DIR}/class/cdc/usbd_cdc_acm.c"
     "${CHERRYUSB_DIR}/port/dwc2/usb_dc_dwc2.c"
@@ -30,8 +31,8 @@ target_include_directories(bsp
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/internal
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/internal/cherryusb
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/flash/w25q64
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/flash/easyflash
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/internal/w25q64
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/easyflash
     PRIVATE ${CHERRYUSB_DIR}
     PRIVATE ${CHERRYUSB_DIR}/common
     PRIVATE ${CHERRYUSB_DIR}/core
@@ -42,8 +43,8 @@ target_include_directories(bsp
 )
 
 target_compile_definitions(bsp PUBLIC
-    USB_CDC_COUNT=1
-    USB_WINUSB_ENABLE=0
+    USB_CDC_COUNT=${TROBOT_USB_CDC_COUNT}
+    USB_WINUSB_ENABLE=$<BOOL:${TROBOT_USB_WINUSB}>
 )
 
 target_link_libraries(bsp

@@ -1,6 +1,9 @@
 .idea
 .sysview
 .mxproject
+__pycache__/
+.venv/
+*.py[cod]
 build
 cmake
 Core
@@ -11,8 +14,9 @@ USB_DEVICE
 CMakePresets.json
 startup_stm32h723xx.s
 SystemView.SVPrj
+docs/research/
 
 components/*
 !components/CMakeLists.txt
-!components/power_meter/
 !components/display/
+!components/power_meter/
