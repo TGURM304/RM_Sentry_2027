@@ -76,14 +76,14 @@ extern "C" [[noreturn]] void app_entrance(void* args) {
 #ifdef COMPILE_GIMBAL
 
     BSP_ASSERT(os::task::static_create(
-        gimbal_task, nullptr,"gimbal_task", 512, os::task::Priority::HIGH
+        gimbal_task, nullptr, "gimbal_task", 512, os::task::Priority::HIGH
     ));
 
 #endif
 
     for (;;) {
         if (hw_failed == 0) {
-            bsp_led_set_hsv(static_cast<float>(bsp_time_get_ms() % 1000) / 3000.0f, 1.0f, 0.3f);
+            bsp_led_set_hsv(static_cast<float>(bsp_time_get_ms() % 3000) / 3000.0f, 1.0f, 0.3f);
         }
         bsp_iwdg_refresh();
         os::task::sleep(5);
