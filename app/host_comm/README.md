@@ -24,4 +24,4 @@ struct Temperature {
 };
 ```
 
-发送时调用 `host_uart::send(port, packet)`。对于接收方向的包，首次调用 `host_uart::receive(packet)` 会自动登记类型，后续读到新包时返回 `true`。
+发送时调用 `host_serial::send(packet)`。对于接收方向的包，首次调用 `host_serial::receive(packet)` 会自动登记类型，后续读到新包时返回 `true`。

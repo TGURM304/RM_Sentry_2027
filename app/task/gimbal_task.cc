@@ -2,7 +2,7 @@
 // Created by Interweave on 2026/11/22.
 //
 #include "utils/os.h"
-#include "host_uart.hpp"
+#include "host_serial.hpp"
 #include "host_packets.hpp"
 #include "ins/ins.h"
 
@@ -10,11 +10,11 @@
 #include "utils/vofa.h"
 
 [[noreturn]] void gimbal_task(void* args) {
-    BSP_ASSERT(host_uart::init(E_UART_1, 2000000));
+    BSP_ASSERT(host_serial::init(E_USB_CDC_0));
     auto wake = xTaskGetTickCount();
     for (;;) {
         // 上位机通信
-        host_uart::process_rx();
+        host_serial::process_rx();
         const auto data = ins::state();
         host_packets::Imu packet{};
         for (unsigned i = 0; i < 3; ++i) {
@@ -29,7 +29,7 @@
         packet.pitch = data.pitch;
         packet.yaw = data.yaw;
         packet.yaw_total_angle = data.yaw_total_angle;
-        host_uart::send(E_UART_1, packet);
+        host_serial::send(packet);
 
 
         // vofa部分

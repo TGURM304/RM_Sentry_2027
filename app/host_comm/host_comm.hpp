@@ -15,7 +15,6 @@ namespace host_comm {
     inline constexpr std::size_t max_payload = 256;
     inline constexpr std::size_t max_frame = max_payload + 8;
     inline constexpr std::size_t max_receivers = 24;
-    inline constexpr std::size_t max_uart_ports = 2;
 
     struct counters {
         std::uint32_t received{}, overwritten{}, unknown_id{}, bad_length{}, bad_crc{};
@@ -34,34 +33,6 @@ namespace host_comm {
         struct critical {
             unsigned long state = bsp_sys_enter_critical();
             ~critical() { bsp_sys_exit_critical(state); }
-        };
-
-        // Initialized once at startup. Interrupt and task lookups use the physical port index.
-        template <typename Channel, std::size_t Physical, std::size_t Active>
-        struct ports {
-            static_assert(Active > 0 && Active <= Physical);
-            Channel storage[Active]{};
-            Channel* by_port[Physical]{};
-
-            Channel* claim(unsigned port) {
-                critical lock;
-                if (port >= Physical || by_port[port]) return nullptr;
-                for (auto& c : storage) {
-                    if (c.claimed) continue;
-                    c.claimed = true;
-                    by_port[port] = &c;
-                    return &c;
-                }
-                return nullptr;
-            }
-
-            bool finish(unsigned port, bool ok) {
-                critical lock;
-                auto& c = *by_port[port];
-                c.ready = c.claimed = ok;
-                if (!ok) by_port[port] = nullptr;
-                return ok;
-            }
         };
 
         // Caller holds a critical section; head is the next byte to read.
