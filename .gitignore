@@ -15,3 +15,4 @@ SystemView.SVPrj
 components/*
 !components/CMakeLists.txt
 !components/power_meter/
+!components/display/
