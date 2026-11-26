@@ -23,6 +23,24 @@ typedef struct {
     float amplitude;      // 角度偏移幅值，rad
 } pitch_sweep_t;
 
+typedef struct {
+    float initial;       // 阶跃前的值
+    float amplitude;     // 阶跃增量，可正可负
+    uint32_t time;       // 阶跃发生时间，ms
+    uint32_t count;
+} step_t;
+
+// 每 1 ms 调用一次。
+static inline void step_excitation (step_t *step, float *target)
+{
+    *target = step->initial +
+              (step->count >= step->time ? step->amplitude : 0.0f);
+
+    if (step->count < step->time) {
+        ++step->count;
+    }
+}
+
 #ifdef __cplusplus
 extern "C" {
 #endif

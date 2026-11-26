@@ -280,12 +280,16 @@ static void wheel_state_update(
         front_right_steer.update(steer_current[3]);
 
         cout++;
-        if (cout >= 10) {
-            cout = 0;
-            send_msg_to_gimbal();
-        }
-        send_steer_vofa(target_steer_speed[0], angle_error[0]);
+         if (cout >= 10) {
+             cout = 0;
+             send_msg_to_gimbal();
+         }
+        //send_steer_vofa(target_steer_speed[0], angle_error[0]);
         // send_drive_vofa();
+        vofa::send(
+E_UART_1,
+front_right_steer.state().angle  // CH0：左前 3508，CAN1 ID1
+);
     }
 }
 #endif

@@ -38,7 +38,9 @@ static const float drive_direction[4] = {
 static const float chassis_speed_deadband = 0.01f; // m/s，平移分量死区，待标定
 static const float chassis_wz_deadband = 0.05f;    // rad/s，旋转速度死区，待标定
 static const float steer_cos_deadband = 0.05f;     // rad，取消余弦降速的小误差区
-#endif // TROBOT_CONSTNUMBER_H
 
 // 旋转补偿时间，单位 s；暂设为 0，实车后调整。
 static const float rotation_compensation_time = 0.0f;
+
+#endif // TROBOT_CONSTNUMBER_H
+

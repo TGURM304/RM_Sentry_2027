@@ -23,16 +23,17 @@ static msg::can_sender<ChassisCommand, E_CAN_3, 0x036> chassis_sender;
 static msg::can_receiver<ChassisStatus, E_CAN_3, 0x044> chassis_receiver;
 
 static dji fric_left("fric_left", dji::M3508,
-                     {0x01, E_CAN_1, dji::CURRENT},100);
+                     {0x03, E_CAN_1, dji::CURRENT}, 100);
 
 static dji fric_right("fric_right", dji::M3508,
-                      {0x02, E_CAN_1, dji::CURRENT},100);
+                      {0x02, E_CAN_1, dji::CURRENT}, 100);
 
 static dji feeder("feeder", dji::M2006,
-                  {0x03, E_CAN_1, dji::CURRENT},100);
+                  {0x01, E_CAN_1, dji::CURRENT}, 100);
 
 static dji small_yaw("small_yaw", dji::GM6020,
-                     {0x01, E_CAN_1, dji::CURRENT},100);
+                     {0x02, E_CAN_1, dji::CURRENT}, 100);
+
 static dm pitch("pitch", {
     .slave_id = 0x04, .master_id = 0x14,
     .port = E_CAN_2, .mode = dm::MIT,
@@ -127,13 +128,15 @@ static void gimbal_init() {
     [[maybe_unused]] const float pitch_sweep_center = pitch_target_angle;
     //扫频测试使用
 
-    [[maybe_unused]] float test_yaw_speed = 0.0f;   // rad/s
-    [[maybe_unused]] float test_pitch_speed = 0.0f; // rad/s
+
 
     for (;;) {
         const auto remote = rc::dr16::state();
         const auto big_yaw_feedback = big_yaw.state();
         imu = ins::state();
+
+        [[maybe_unused]] float test_yaw_speed = 0.0f;   // rad/s
+        [[maybe_unused]] float test_pitch_speed = 0.0f; // rad/s
 
         float chassis_vx = 0.0f;
         float chassis_vy = 0.0f;
@@ -195,6 +198,7 @@ static void gimbal_init() {
 
         // 小 yaw 电流扫频：测试时取消下一行注释，临时覆盖 PID 输出。
         // small_yaw_output = gm6020_sweep(&small_yaw_sweep);
+
         small_yaw.update(small_yaw_output);
         //小yaw控制以及计算
 
@@ -204,11 +208,12 @@ static void gimbal_init() {
 
         // 大 yaw 遥控速度测试。
         // big_yaw_target_speed = test_yaw_speed;
-        
+
         float big_yaw_output = big_yaw_speed_pid.update(big_yaw_feedback.vel, big_yaw_target_speed);
 
         // 大 yaw 力矩扫频：测试时取消下一行注释，临时覆盖 PID 输出。
         // big_yaw_output = dm4310_sweep(&big_yaw_sweep);
+
         big_yaw.control(0, 0, 0, 0, big_yaw_output);
         //大yaw控制以及计算
 

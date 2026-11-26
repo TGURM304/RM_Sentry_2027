@@ -69,12 +69,7 @@ static const sweep_point_t pitch_points[] = {
     {200.00f,  500 }
 };
 
-typedef struct {
-    float initial;       // 阶跃前的值
-    float amplitude;     // 阶跃增量，可正可负
-    uint32_t time;       // 阶跃发生时间，ms
-    uint32_t count;
-} step_t;
+
 
 static float sweep_update(sweep_state_t *state,
                           const sweep_point_t *points,
@@ -134,13 +129,4 @@ float pitch_sweep(pitch_sweep_t *sweep)
         sweep->amplitude,
         sweep->amplitude
     );
-}
-static inline void step_excitation(step_t *step, float *target)
-{
-    *target = step->initial +
-              (step->count >= step->time ? step->amplitude : 0.0f);
-
-    if (step->count < step->time) {
-        ++step->count;
-    }
 }
