@@ -23,17 +23,17 @@
 #endif
 
 namespace app {
-    inline constexpr float pi         = 3.14159265358979323846f;
-    inline constexpr float two_pi     = 6.28318530717958647692f;
-    inline constexpr float half_pi    = 1.57079632679489661923f;
-    inline constexpr float sqrt2      = 1.41421356237309504880f;
-    inline constexpr float deg_to_rad = 0.01745329251994329577f;
-    inline constexpr float rad_to_deg = 57.2957795130823208768f;
+    inline constexpr float PI         = 3.14159265358979323846f;
+    inline constexpr float TWO_PI     = 6.28318530717958647692f;
+    inline constexpr float HALF_PI    = 1.57079632679489661923f;
+    inline constexpr float SQRT_2     = 1.41421356237309504880f;
+    inline constexpr float DEG_TO_RAD = 0.01745329251994329577f;
+    inline constexpr float RAD_TO_DEG = 57.2957795130823208768f;
 
     // 将角度归一化到 [-π, π)。
     inline float wrap_angle(float angle) {
-        angle = std::remainder(angle, two_pi);
-        return angle >= pi ? angle - two_pi : angle;
+        angle = std::remainder(angle, TWO_PI);
+        return angle >= PI ? angle - TWO_PI : angle;
     }
 
     // 将单圈角度展开到最接近上一次连续角度的位置。
@@ -42,40 +42,51 @@ namespace app {
     }
 
     //现实数据（待标定）（底盘）
-    inline constexpr float wheel_radius = 0.048f;// 车轮半径
-    inline constexpr float wheel_offset = 0.240f;// 距离中心距离
-    inline constexpr float wheel_offset_xy = wheel_offset / sqrt2;// 舵轴横向偏距，约 0.169705627485 m。
-    inline constexpr float STEER_COUNT_TO_RAD =two_pi / 8192.0f;//底盘刻度转化角度
-    inline constexpr float RPM_TO_MPS =two_pi * wheel_radius * 187.0f / (60.0f * 3591.0f);//rpm转m/s
+    inline constexpr float WHEEL_RADIUS = 0.048f;// 车轮半径
+    inline constexpr float WHEEL_OFFSET = 0.240f;// 距离中心距离
+    inline constexpr float WHEEL_OFFSET_XY = WHEEL_OFFSET / SQRT_2;// 舵轴横向偏距，约 0.169705627485 m。
+    inline constexpr float STEER_COUNT_TO_RAD =TWO_PI / 8192.0f;//底盘刻度转化角度
+    inline constexpr float RPM_TO_MPS =TWO_PI * WHEEL_RADIUS * 187.0f / (60.0f * 3591.0f);//rpm转m/s
 
-    inline constexpr float steer_zero[4] = {
+    inline constexpr float STEER_ZERO[4] = {
         7812.0f * STEER_COUNT_TO_RAD,
         6432.0f * STEER_COUNT_TO_RAD,
         3086.0f * STEER_COUNT_TO_RAD,
         1705.0f * STEER_COUNT_TO_RAD
     };
 
-    inline constexpr float drive_direction[4] = {
+    inline constexpr float DRIVE_DIRECTION[4] = {
         -1.0f, 1.0f, -1.0f, -1.0f
     };// 驱动方向修正，沿当前舵向前进为正，取 +1 或 -1。
 
-    inline constexpr float chassis_speed_deadband = 0.01f; // m/s，平移分量死区，待标定
-    inline constexpr float chassis_wz_deadband = 0.05f;    // rad/s，旋转速度死区，待标定
-    inline constexpr float steer_cos_deadband = 0.05f;     // rad，取消余弦降速的小误差区
+    inline constexpr float CHASSIS_SPEED_DEADBAND = 0.01f; // m/s，平移分量死区，待标定
+    inline constexpr float CHASSIS_WZ_DEADBAND = 0.05f;    // rad/s，旋转速度死区，待标定
+    inline constexpr float STEER_COS_DEADBAND = 0.05f;     // rad，取消余弦降速的小误差区
 
     // 旋转补偿时间，单位 s；暂设为 0，实车后调整。
-    inline constexpr float rotation_compensation_time = 0.0f;
+    inline constexpr float ROTATION_COMPENSATION_TIME = 0.0f;
 
-    // 上下板通信
-    struct ChassisCommand {
-        float vx = 0.0f;           // m/s，向前为正
-        float vy = 0.0f;           // m/s，向左为正
-        float wz = 0.0f;           // rad/s，逆时针为正
-        float relative_yaw = 0.0f; // rad，底盘相对驾驶参考系的角度
+    // 云台 → 底盘
+    struct GimbalToChassis {
+        float vx{};           // m/s，驾驶参考系下向前为正
+        float vy{};           // m/s，驾驶参考系下向左为正
+        float wz{};           // rad/s，俯视逆时针为正
+        float relative_yaw{}; // rad，底盘相对驾驶参考系的角度
     } __attribute__((packed));
 
-    struct ChassisStatus {
-        std::uint8_t motor_ready_flag = 0;
+    struct ChassisMotorState {
+        float angle{};                // rad，编码器轴单圈绝对角度，[0, 2π)
+        float speed{};                // rad/s，输出轴角速度，保留电机原始方向
+        float current{};              // A，反馈电流
+        std::uint8_t temperature{};    // °C
+        std::uint8_t online{};         // 1：已收到反馈且距今不超过 100 ms；0：未收到或超时
+    } __attribute__((packed));
+
+    // 底盘 → 云台；数组顺序：左前、左后、右后、右前。
+    struct ChassisToGimbal {
+        std::uint8_t motors_online{}; // 1：八个电机反馈均未超时；0：尚未确认或存在超时
+        ChassisMotorState drive[4]{};
+        ChassisMotorState steer[4]{};
     } __attribute__((packed));
 
     // 用于里程计
