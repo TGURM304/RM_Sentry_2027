@@ -13,6 +13,7 @@
 #include <cmath>
 #include "ins/ins.h"
 #include "utils/vofa.h"
+#include "excitation.h"
 #ifdef COMPILE_CHASSIS
 using motor::dji;
 using motor::dm;
@@ -55,26 +56,9 @@ static controller::pid steer_angle_pid[4]; // 舵向角度外环
 static controller::pid steer_speed_pid[4]; // 舵向速度内环
 static float drive_current[4]{}; //轮电流原始值
 static float steer_current[4]{}; //舵电流原始值
+static constexpr float steer_speed_ff = 250.0f;//速度前馈（舵pid）系数
+constexpr float kDriveDampingFF = 60.0f; //阻尼（速度）前馈，（轮pid）系数
 
-static inline void send_steer_vofa(float target_speed, float angle_error) {
-    vofa::send(
-        E_UART_1,
-        front_left_steer.state().speed, // 速度环实际值，rad/s
-        target_speed,                  // 速度环目标值，rad/s
-        front_left_steer.output,        // 最终下发的原始电流指令
-        angle_error,                   // 舵角误差，rad
-        0.0f                           // 零误差参考
-    );
-}//6020调试
-
-static inline void send_drive_vofa() {
-    vofa::send(
-        E_UART_1,
-        wheel_state[0].wheel_speed,     // 速度环实际值，rad/s
-        wheel_state[0].target_speed,    // 速度环目标值，rad/s
-        front_left_drive.output        // 最终下发的原始电流指令
-    );
-}//3508调试
 
 static void chassis_init() {
     front_left_drive.init();
@@ -92,9 +76,9 @@ static void chassis_init() {
 
     for (int i = 0; i < 4; ++i) {
         wheel_state[i].zero_angle = steer_zero[i];
-        drive_speed_pid[i].init(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-        steer_angle_pid[i].init(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
-        steer_speed_pid[i].init(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
+        drive_speed_pid[i].init(650.0f, 2.5f, 0.0f, 2000.0f, 16384.0f);
+        steer_angle_pid[i].init(20.0f, 0.0f, 0.0f, 5.0f, 16.0);
+        steer_speed_pid[i].init(900.0f, 10.0f, 0.0f, 10000.0f, 16384.0f);
     }
 } //初始化电机，通信，零点，pid
 
@@ -112,7 +96,7 @@ static void chassis_feedback_update(app::WheelFeedback& feedback) {
 
     for (int i = 0; i < 4; ++i) {
         feedback.steer_angle[i] =
-            wrap_angle(feedback.steer_angle[i] - steer_zero[i]);
+        wrap_angle(steer_zero[i] - feedback.steer_angle[i]);
 
         feedback.drive_speed[i] *= drive_direction[i];
     }
@@ -126,7 +110,7 @@ static void wheel_state_update(
 ) {
     wheel.encoder_angle = angle;
     wheel.motor_speed = speed;
-    wheel.steer_angle = wrap_angle(wheel.encoder_angle - wheel.zero_angle);
+    wheel.steer_angle = wrap_angle(wheel.zero_angle - wheel.encoder_angle);
     wheel.wheel_speed = direction * wheel.motor_speed;
 
     wheel.target_speed = sqrtf(vx * vx + vy * vy) / wheel_radius;
@@ -157,15 +141,15 @@ static void wheel_state_update(
     auto& mailbox = *static_cast<os::queue<app::WheelFeedback>*>(args);
     app::WheelFeedback wheel_feedback{};
     chassis_init();
-    //uint32_t last_wake = bsp_time_get_ms();
+
     uint32_t last_check_time = bsp_time_get_ms();
     std::uint8_t cout = 0;
     float vx = 0.0f; // 向前为正，m/s
     float vy = 0.0f; // 向左为正，m/s
     float wz = 0.0f; // 俯视逆时针为正，rad/s
+
     for (;;) {
-        // 更新并发送当前轮组状态
-        chassis_feedback_update(wheel_feedback);
+        chassis_feedback_update(wheel_feedback);        // 更新反馈
         mailbox.overwrite(wheel_feedback);
         os::task::sleep(1);
 
@@ -182,20 +166,20 @@ static void wheel_state_update(
 
             last_check_time = bsp_time_get_ms();
         }
-        const auto command = chassis_receiver.state();
+        const auto* command = chassis_receiver();
 
-        if (motor_ready_flag && command.timestamp != 0 &&
-            bsp_time_get_ms() - command.timestamp <= 100) {
+        if (motor_ready_flag && chassis_receiver.timestamp != 0 &&
+            bsp_time_get_ms() - chassis_receiver.timestamp <= 100) {
             // 实际角速度 rad/s × 补偿时间 s，得到角度补偿 rad。
-            const float relative_yaw = command.data.relative_yaw +
+            const float relative_yaw = 	command->relative_yaw +
                 ins::state().gyro[2] * rotation_compensation_time;
             
             const float cos_yaw = cosf(relative_yaw);
             const float sin_yaw = sinf(relative_yaw);
 
-            vx = cos_yaw * command.data.vx + sin_yaw * command.data.vy;
-            vy = -sin_yaw * command.data.vx + cos_yaw * command.data.vy;
-            wz = command.data.wz;
+            vx = cos_yaw * 	command->vx + sin_yaw * command->vy;
+            vy = -sin_yaw * command->vx + cos_yaw * command->vy;
+            wz = command->wz;
             } else {
                 vx = vy = wz = 0.0f;
             }
@@ -232,6 +216,18 @@ static void wheel_state_update(
             drive_direction[3], vx + rotate, vy + rotate
         );
 
+        constexpr float kMaxWheelSpeed = 45.0f; // rad/s，(进一步限幅)
+        float max_target_speed = 0.0f;
+        for (int i = 0; i < 4; ++i) {
+            max_target_speed = fmaxf(max_target_speed, fabsf(wheel_state[i].target_speed));
+        }
+        if (max_target_speed > kMaxWheelSpeed) {
+            const float scale = kMaxWheelSpeed / max_target_speed;
+            for (int i = 0; i < 4; ++i) {
+                wheel_state[i].target_speed *= scale;
+            }
+        }
+
         const float steer_speed[4] = {
             front_left_steer.state().speed,
             rear_left_steer.state().speed,
@@ -243,22 +239,28 @@ static void wheel_state_update(
         float angle_error[4]{};
 
         for (int i = 0; i < 4; ++i) {
-            drive_current[i] = drive_speed_pid[i].update(
-                wheel_state[i].wheel_speed,
-                wheel_state[i].target_speed
+
+            drive_current[i] = std::clamp(
+                drive_speed_pid[i].update(
+                    wheel_state[i].wheel_speed,
+                    wheel_state[i].target_speed
+                ) + kDriveDampingFF * wheel_state[i].target_speed,
+                -16384.0f, 16384.0f
             ) * drive_direction[i];
 
             angle_error[i] = wrap_angle(
             wheel_state[i].target_angle - wheel_state[i].steer_angle);
 
-            target_steer_speed[i] = steer_angle_pid[i].update(
-                0.0f, angle_error[i]);
+            target_steer_speed[i] = -steer_angle_pid[i].update(
+                0.0f, angle_error[i]
+            );
 
-            steer_current[i] = steer_speed_pid[i].update(
-                steer_speed[i], target_steer_speed[i]);
+            steer_current[i] = std::clamp(
+              steer_speed_pid[i].update(steer_speed[i],target_steer_speed[i])
+             + std::clamp(steer_speed_ff * target_steer_speed[i],-1500.0f,1500.0f),-16384.0f,16384.0f);
         }
 
-        if (!motor_ready_flag || command.timestamp == 0 ||bsp_time_get_ms() - command.timestamp > 100)
+        if (!motor_ready_flag || chassis_receiver.timestamp == 0 ||bsp_time_get_ms() - chassis_receiver.timestamp > 100)
             {
             for (int i = 0; i < 4; ++i) {
                 drive_speed_pid[i].clear();
@@ -284,11 +286,19 @@ static void wheel_state_update(
              cout = 0;
              send_msg_to_gimbal();
          }
-        //send_steer_vofa(target_steer_speed[0], angle_error[0]);
-        // send_drive_vofa();
+
         vofa::send(
-E_UART_1,
-front_right_steer.state().angle  // CH0：左前 3508，CAN1 ID1
+    E_UART_1,
+    wheel_state[0].target_speed, // i0：左前目标速度
+    wheel_state[0].wheel_speed,  // i1：左前实际速度
+    wheel_state[1].target_speed, // i2：左后目标速度
+    wheel_state[1].wheel_speed,  // i3：左后实际速度
+    wheel_state[2].target_speed, // i4：右后目标速度
+    wheel_state[2].wheel_speed,  // i5：右后实际速度
+    wheel_state[3].target_speed, // i6：右前目标速度
+    wheel_state[3].wheel_speed ,  // i7：右前实际速度
+    wheel_state[3].target_angle * 57.2957795f, // i8：四号舵轮目标角度，°
+   wheel_state[3].steer_angle  * 57.2957795f  // i9：四号舵轮实际角度，°
 );
     }
 }

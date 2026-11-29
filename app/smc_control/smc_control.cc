@@ -5,13 +5,10 @@
 
 void yaw_smc::init(const param_t& param) {
     param_ = param;
-    reset(0.0f);
+    reset();
 }
 
-void yaw_smc::reset(float target_rad) {
-    target_last_ = target_rad;
-    target_speed_ = 0.0f;
-
+void yaw_smc::reset() {
     error = 0.0f;
     error_dot = 0.0f;
     s = 0.0f;
@@ -21,26 +18,16 @@ void yaw_smc::reset(float target_rad) {
 float yaw_smc::update(float angle_rad,
                       float speed_rad_s,
                       float target_rad,
-                      float dt_ms) {
-    const float inv_dt = 1000.0f / dt_ms;
-
-    // rad → °，按秒计算目标速度和加速度。
-    const float target_speed =
-        std::remainder(target_rad - target_last_, 6.2831853f)
-        * 57.2957795f * inv_dt;
-
-    const float target_accel =
-        (target_speed - target_speed_) * inv_dt;
-
-    target_last_ = target_rad;
-    target_speed_ = target_speed;
+                      float target_speed_rad_s,
+                      float target_accel_rad_s2) {
+    const float target_accel = target_accel_rad_s2 * 57.2957795f;
 
     // 沿用原控制器的误差符号：当前值减目标值。
     error =
         std::remainder(angle_rad - target_rad, 6.2831853f)
         * 57.2957795f;
 
-    error_dot = speed_rad_s * 57.2957795f - target_speed;
+    error_dot = (speed_rad_s - target_speed_rad_s) * 57.2957795f;
 
     float surface_slope = param_.c;
 
@@ -67,3 +54,6 @@ float yaw_smc::update(float angle_rad,
     output = std::clamp(output, -param_.u_max, param_.u_max);
     return output;
 }
+
+
+// 控制器写其他地方别都塞app

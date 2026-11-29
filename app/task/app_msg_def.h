@@ -18,3 +18,6 @@ struct ChassisStatus {
 } __attribute__((packed));
 
 #endif //TROBOT_APP_MSG_DEF_H
+
+
+// 不要在task里面塞

@@ -1,10 +1,5 @@
-//
-// Created by wdp on 2026/11/24.
-//
-
 #ifndef TROBOT_SMC_CONTROL_H
 #define TROBOT_SMC_CONTROL_H
-
 
 #pragma once
 
@@ -24,14 +19,15 @@ public:
 
     void init(const param_t& param);
 
-    // 开始控制前，用当前目标角度初始化历史量，单位 rad。
-    void reset(float target_rad);
+    // 清零观测量。
+    void reset();
 
-    // 输入依次为 rad、rad/s、rad、ms，dt_ms 必须大于 0。
+    // 输入依次为 rad、rad/s、rad、rad/s、rad/s²；后两项前馈默认 0。
     float update(float angle_rad,
                  float speed_rad_s,
                  float target_rad,
-                 float dt_ms = 1.0f);
+                 float target_speed_rad_s = 0.0f,
+                 float target_accel_rad_s2 = 0.0f);
 
     float error = 0.0f;      // °
     float error_dot = 0.0f;  // °/s
@@ -40,8 +36,6 @@ public:
 
 private:
     param_t param_{};
-    float target_last_ = 0.0f;   // rad
-    float target_speed_ = 0.0f;  // °/s
 };
 
 #endif //TROBOT_SMC_CONTROL_H
