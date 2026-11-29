@@ -26,8 +26,8 @@
 
 using motor::dji;
 using motor::dm;
-static msg::can_sender<app::ChassisCommand, E_CAN_3, 0x036> chassis_sender;
-static msg::can_receiver<app::ChassisStatus, E_CAN_3, 0x044> chassis_receiver;
+static msg::can_sender<app::GimbalToChassis, E_CAN_3, 0x036> chassis_sender;
+static msg::can_receiver<app::ChassisToGimbal, E_CAN_3, 0x044> chassis_receiver;
 
 static dji fric_left("fric_left", dji::M3508,
                      {0x03, E_CAN_1, dji::CURRENT}, 100);
@@ -56,6 +56,31 @@ static dm big_yaw("big_yaw", {
                       .v_max = 30.0f,
                       .t_max = 10.0f
                   });
+
+struct GimbalInput {
+    std::uint32_t now{};
+    rc::dr16::data_t remote{};
+    ins::data_t imu;
+    dji::feedback_t fric_left{}, fric_right{}, feeder{}, small_yaw{};
+    dm::feedback_t pitch{}, big_yaw{};
+    decltype(chassis_receiver.state()) chassis{};
+};
+
+static GimbalInput gimbal_input_update() {
+    GimbalInput input;
+    input.remote = rc::dr16::state();
+    input.imu = ins::state();
+    input.fric_left = fric_left.state();
+    input.fric_right = fric_right.state();
+    input.feeder = feeder.state();
+    input.small_yaw = small_yaw.state();
+    input.pitch = pitch.state();
+    input.big_yaw = big_yaw.state();
+    input.chassis = chassis_receiver.state();
+    // 在采集后取时间，避免反馈时间戳晚于本轮判断时间。
+    input.now = bsp_time_get_ms();
+    return input;
+}
 
 static controller::pid pitch_angle_pid;
 static controller::pid pitch_speed_pid;
@@ -107,10 +132,12 @@ static void gimbal_init() {
 }
 
 [[noreturn]] void gimbal_task(void*) {
-    gimbal_init();
-    auto imu = ins::state();
+    BSP_ASSERT(host_serial::init(E_USB_CDC_0));
 
-    float small_yaw_target_angle = imu.yaw_total_angle;
+    gimbal_init();
+    const auto initial_imu = ins::state();
+
+    float small_yaw_target_angle = initial_imu.yaw_total_angle;
     float pitch_target_angle = 0.0f;
 
     float pitch_speed_feedforward = 0.0f; //速度前馈（总）
@@ -118,32 +145,29 @@ static void gimbal_init() {
     float pitch_gravity_feedforward = 0.0f; //重力前馈
 
     uint8_t cont = 0;
-    auto rc = rc::dr16::data();
 
     for (;;) {
-        // 上位机通信
         host_serial::process_rx();
-        const auto data = ins::state();
+        const auto input = gimbal_input_update();
+        const auto& imu = input.imu;
+        const auto& rc = input.remote;
+        const auto& big_yaw_feedback = input.big_yaw;
+
+        // 上位机通信
         host_packets::Imu packet{};
         for (unsigned i = 0; i < 3; ++i) {
-            packet.raw_accel[i] = data.raw.accel[i];
-            packet.raw_gyro[i] = data.raw.gyro[i];
-            packet.accel[i] = data.accel[i];
-            packet.gyro[i] = data.gyro[i];
+            packet.raw_accel[i] = imu.raw.accel[i];
+            packet.raw_gyro[i] = imu.raw.gyro[i];
+            packet.accel[i] = imu.accel[i];
+            packet.gyro[i] = imu.gyro[i];
         }
-        packet.temperature = data.raw.temp;
-        for (unsigned i = 0; i < 4; ++i) packet.quaternion[i] = data.q[i];
-        packet.roll = data.roll;
-        packet.pitch = data.pitch;
-        packet.yaw = data.yaw;
-        packet.yaw_total_angle = data.yaw_total_angle;
+        packet.temperature = imu.raw.temp;
+        for (unsigned i = 0; i < 4; ++i) packet.quaternion[i] = imu.q[i];
+        packet.roll = imu.roll;
+        packet.pitch = imu.pitch;
+        packet.yaw = imu.yaw;
+        packet.yaw_total_angle = imu.yaw_total_angle;
         host_serial::send(packet);
-
-
-        // const auto remote = rc::dr16::state();
-
-        auto big_yaw_feedback = big_yaw.state();
-        imu = ins::state();
 
         float chassis_vx = 0.0f;
         float chassis_vy = 0.0f;
@@ -156,19 +180,19 @@ static void gimbal_init() {
         float small_yaw_vel_ff = 0.0f; // 小 yaw 摇杆速度前馈，rad/s
         float pitch_vel_ff_raw = 0.0f; // pitch 摇杆速度前馈，rad/s
 
-        if (rc->timestamp != 0 && bsp_time_get_ms() - rc->timestamp <= 100) {
-            small_yaw_target_angle += rc->rc_r[0] * 0.010f * 0.001;
-            small_yaw_vel_ff = rc->rc_r[0] * 0.010f;
+        if (rc.timestamp != 0 && input.now - rc.timestamp <= 100) {
+            small_yaw_target_angle += rc.rc_r[0] * 0.010f * 0.001;
+            small_yaw_vel_ff = rc.rc_r[0] * 0.010f;
 
-            pitch_target_angle += rc->rc_r[1] * 0.0064f * 0.001;
-            pitch_vel_ff_raw = rc->rc_r[1] * 0.0064f;
+            pitch_target_angle += rc.rc_r[1] * 0.0064f * 0.001;
+            pitch_vel_ff_raw = rc.rc_r[1] * 0.0064f;
             //云台控制
 
-            chassis_vx = rc->rc_l[1] / 660.0f * 2.;
-            chassis_vy = -rc->rc_l[0] / 660.0f * 2; //速度控制，1m/s
-            chassis_wz = -rc->reserved / 660.0f * 8;
+            chassis_vx = rc.rc_l[1] / 660.0f * 2.;
+            chassis_vy = -rc.rc_l[0] / 660.0f * 2; //速度控制，1m/s
+            chassis_wz = -rc.reserved / 660.0f * 8;
 
-            if (rc->s_l == 1) {
+            if (rc.s_l == 1) {
                 fric_left_target_speed = 33.0f;
                 fric_right_target_speed = -33.0f;
                 feeder_target_speed = -4.0f;
@@ -230,7 +254,7 @@ static void gimbal_init() {
         float big_yaw_target_speed = std::clamp(
             big_yaw_angle_pid.update(
                 0.0f,
-                std::remainder(small_yaw.state().angle - 3.15f, 6.2831853f)
+                std::remainder(input.small_yaw.angle - 3.15f, 6.2831853f)
             ) + big_yaw_speed_ff,
             -12.0f, 12.0f
         );
@@ -243,13 +267,13 @@ static void gimbal_init() {
         //大yaw控制计算
 
         fric_left.update(
-            fric_left_speed_pid.update(fric_left.state().speed, fric_left_target_speed)
+            fric_left_speed_pid.update(input.fric_left.speed, fric_left_target_speed)
         );
         fric_right.update(
-            fric_right_speed_pid.update(fric_right.state().speed, fric_right_target_speed)
+            fric_right_speed_pid.update(input.fric_right.speed, fric_right_target_speed)
         );
         feeder.update(
-            feeder_speed_pid.update(feeder.state().speed, feeder_target_speed)
+            feeder_speed_pid.update(input.feeder.speed, feeder_target_speed)
         );
         //发射机构控制以及计算
 
@@ -277,7 +301,7 @@ static void gimbal_init() {
         //     imu.gyro[2],                       // i3：小 yaw 实际角速度，rad/s
         //     0.0f,                             // i4：追中目标偏角，rad
         //     std::remainder(
-        //         small_yaw.state().angle - 3.15f,
+        //         input.small_yaw.angle - 3.15f,
         //         6.2831853f
         //     ),                                // i5：实际偏离中点的角度，rad
         //     big_yaw_target_speed,              // i6：大 yaw 目标角速度，rad/s
@@ -299,9 +323,9 @@ static void gimbal_init() {
             pitch_output
             + pitch_accel_feedforward
             + pitch_gravity_feedforward, // i4：含前馈的力矩指令，N·m
-            pitch.state().torque, // i5：电机回报力矩，N·m
-            pitch.state().pos, // i6：电机编码器位置，rad
-            pitch.state().timestamp // i7：最近电机反馈时间，ms
+            input.pitch.torque, // i5：电机回报力矩，N·m
+            input.pitch.pos, // i6：电机编码器位置，rad
+            input.pitch.timestamp // i7：最近电机反馈时间，ms
         );
         os::task::sleep(1);
     }
