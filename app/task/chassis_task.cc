@@ -2,11 +2,9 @@
 // Created by Interweave on 2026/11/3.
 //
 #include "app_config.hpp"
-#include "app_msg_def.h"
 #include "utils/os.h"
 #include "bsp/time.h"
 #include "motor/dji.h"
-#include "constnumber.h"
 #include "motor/dm.h"
 #include "utils/msg.h"
 #include "controller/pid.h"
@@ -18,8 +16,8 @@
 using motor::dji;
 using motor::dm;
 
-static msg::can_receiver<ChassisCommand, E_CAN_3, 0x036> chassis_receiver;
-static msg::can_sender<ChassisStatus, E_CAN_3, 0x044> chassis_sender;
+static msg::can_receiver<app::ChassisCommand, E_CAN_3, 0x036> chassis_receiver;
+static msg::can_sender<app::ChassisStatus, E_CAN_3, 0x044> chassis_sender;
 static std::uint8_t motor_ready_flag = 0;
 
 static void send_msg_to_gimbal() {
@@ -75,7 +73,7 @@ static void chassis_init() {
     chassis_sender.init();
 
     for (int i = 0; i < 4; ++i) {
-        wheel_state[i].zero_angle = steer_zero[i];
+        wheel_state[i].zero_angle = app::steer_zero[i];
         drive_speed_pid[i].init(650.0f, 2.5f, 0.0f, 2000.0f, 16384.0f);
         steer_angle_pid[i].init(20.0f, 0.0f, 0.0f, 5.0f, 16.0);
         steer_speed_pid[i].init(900.0f, 10.0f, 0.0f, 10000.0f, 16384.0f);
@@ -96,9 +94,9 @@ static void chassis_feedback_update(app::WheelFeedback& feedback) {
 
     for (int i = 0; i < 4; ++i) {
         feedback.steer_angle[i] =
-        wrap_angle(steer_zero[i] - feedback.steer_angle[i]);
+        app::wrap_angle(app::steer_zero[i] - feedback.steer_angle[i]);
 
-        feedback.drive_speed[i] *= drive_direction[i];
+        feedback.drive_speed[i] *= app::drive_direction[i];
     }
 
     feedback.timestamp = bsp_time_get_ms();
@@ -110,27 +108,27 @@ static void wheel_state_update(
 ) {
     wheel.encoder_angle = angle;
     wheel.motor_speed = speed;
-    wheel.steer_angle = wrap_angle(wheel.zero_angle - wheel.encoder_angle);
+    wheel.steer_angle = app::wrap_angle(wheel.zero_angle - wheel.encoder_angle);
     wheel.wheel_speed = direction * wheel.motor_speed;
 
-    wheel.target_speed = sqrtf(vx * vx + vy * vy) / wheel_radius;
+    wheel.target_speed = sqrtf(vx * vx + vy * vy) / app::wheel_radius;
 
     if (vx == 0.0f && vy == 0.0f) {
         wheel.target_angle = wheel.steer_angle;
     } else {
-        float angle_error = wrap_angle(atan2f(vy, vx) - wheel.steer_angle);
+        float angle_error = app::wrap_angle(atan2f(vy, vx) - wheel.steer_angle);
 
-        if (angle_error > half_pi) {
-            angle_error -= pi;
+        if (angle_error > app::half_pi) {
+            angle_error -= app::pi;
             wheel.target_speed = -wheel.target_speed;
-        } else if (angle_error <= -half_pi) {
-            angle_error += pi;
+        } else if (angle_error <= -app::half_pi) {
+            angle_error += app::pi;
             wheel.target_speed = -wheel.target_speed;
         }
 
-        wheel.target_angle = wrap_angle(wheel.steer_angle + angle_error);
+        wheel.target_angle = app::wrap_angle(wheel.steer_angle + angle_error);
 
-        if (fabsf(angle_error) >= steer_cos_deadband) {
+        if (fabsf(angle_error) >= app::steer_cos_deadband) {
             const float cos_angle = fmaxf(0.0f, cosf(angle_error));
             wheel.target_speed *= cos_angle * cos_angle * cos_angle;
         }
@@ -172,7 +170,7 @@ static void wheel_state_update(
             bsp_time_get_ms() - chassis_receiver.timestamp <= 100) {
             // 实际角速度 rad/s × 补偿时间 s，得到角度补偿 rad。
             const float relative_yaw = 	command->relative_yaw +
-                ins::state().gyro[2] * rotation_compensation_time;
+                ins::state().gyro[2] * app::rotation_compensation_time;
             
             const float cos_yaw = cosf(relative_yaw);
             const float sin_yaw = sinf(relative_yaw);
@@ -184,36 +182,36 @@ static void wheel_state_update(
                 vx = vy = wz = 0.0f;
             }
 
-        if (fabsf(vx) <= chassis_speed_deadband)
+        if (fabsf(vx) <= app::chassis_speed_deadband)
             vx = 0.0f;
-        if (fabsf(vy) <= chassis_speed_deadband)
+        if (fabsf(vy) <= app::chassis_speed_deadband)
             vy = 0.0f;
-        if (fabsf(wz) <= chassis_wz_deadband)
+        if (fabsf(wz) <= app::chassis_wz_deadband)
             wz = 0.0f;
-        const float rotate = wz * wheel_offset / sqrt2;
+        const float rotate = wz * app::wheel_offset / app::sqrt2;
 
         wheel_state_update(
             wheel_state[0],
             front_left_steer.state().angle, front_left_drive.state().speed,
-            drive_direction[0], vx - rotate, vy + rotate
+            app::drive_direction[0], vx - rotate, vy + rotate
         );
 
         wheel_state_update(
             wheel_state[1],
             rear_left_steer.state().angle, rear_left_drive.state().speed,
-            drive_direction[1], vx - rotate, vy - rotate
+            app::drive_direction[1], vx - rotate, vy - rotate
         );
 
         wheel_state_update(
             wheel_state[2],
             rear_right_steer.state().angle, rear_right_drive.state().speed,
-            drive_direction[2], vx + rotate, vy - rotate
+            app::drive_direction[2], vx + rotate, vy - rotate
         );
 
         wheel_state_update(
             wheel_state[3],
             front_right_steer.state().angle, front_right_drive.state().speed,
-            drive_direction[3], vx + rotate, vy + rotate
+            app::drive_direction[3], vx + rotate, vy + rotate
         );
 
         constexpr float kMaxWheelSpeed = 45.0f; // rad/s，(进一步限幅)
@@ -246,9 +244,9 @@ static void wheel_state_update(
                     wheel_state[i].target_speed
                 ) + kDriveDampingFF * wheel_state[i].target_speed,
                 -16384.0f, 16384.0f
-            ) * drive_direction[i];
+            ) * app::drive_direction[i];
 
-            angle_error[i] = wrap_angle(
+            angle_error[i] = app::wrap_angle(
             wheel_state[i].target_angle - wheel_state[i].steer_angle);
 
             target_steer_speed[i] = -steer_angle_pid[i].update(
