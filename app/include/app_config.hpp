@@ -11,7 +11,7 @@
 #define ROBOT_BRIEF "Sentry"
 
 // 底盘
-//#define COMPILE_CHASSIS
+// #define COMPILE_CHASSIS
 
 // 云台
 #define COMPILE_GIMBAL

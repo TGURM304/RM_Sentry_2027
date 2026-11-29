@@ -3,22 +3,28 @@
 //
 
 #include "bsp/bsp.h"
+#include "bsp/imu.h"
+#include "bsp/key.h"
 #include "bsp/led.h"
 #include "bsp/time.h"
-
+#include "bsp/can.h"
 #include "bsp/buzzer.h"
+
 #include "ins/ins.h"
 #include "music/music.h"
 #include "rc/dr16.h"
 #include "rc/ht10.h"
+#include "power_meter/power_meter.h"
 #include "utils/logger.h"
+#include "utils/log_disk.h"
 #include "utils/os.h"
 #include "utils/terminal.h"
+
 #include "../include/app_config.hpp"
 
 extern void chassis_task(void* args);
-extern void odometry_task(void* args);
 extern void gimbal_task(void* args);
+extern void odometry_task(void* args);
 
 static constexpr music::tone_t ready_tone[]{
     {4500, 75},
@@ -26,8 +32,29 @@ static constexpr music::tone_t ready_tone[]{
     {4500, 75},
 };
 
+namespace {
+constexpr uint32_t imu_retry_limit = 3;
+constexpr uint32_t imu_retry_delay_ms = 500;
+}
+
 extern "C" [[noreturn]] void app_entrance(void* args) {
-    uint32_t hw_failed = bsp_hw_init();
+    if (bsp_user_key_pressed()) {
+        os::task::sleep(10);
+        if (bsp_user_key_pressed()) {
+            const bsp_usb_config_t usb{.cdc_count = 1, .winusb = false, .disk = logger::prepare_log_disk()};
+            if (bsp_usb_init(&usb) != BSP_STATUS_OK && bsp_led_init() == BSP_STATUS_OK)
+                bsp_led_set(50, 0, 0);
+            for (;;) {
+                bsp_usb_poll();
+                bsp_iwdg_refresh();
+                os::task::sleep(1);
+            }
+        }
+    }
+    constexpr bsp_usb_config_t usb{
+        .cdc_count = BSP_USB_CDC_COUNT, .winusb = USB_WINUSB_ENABLE != 0, .disk = nullptr
+    };
+    uint32_t hw_failed = bsp_hw_init(&usb);
 
     bsp_led_set(hw_failed == 0 ? 0 : 50, hw_failed == 0 ? 50 : 0, 0);
     bsp_buzzer_flash(4500, 0.2f, 100);
@@ -40,42 +67,54 @@ extern "C" [[noreturn]] void app_entrance(void* args) {
     // terminal::init(E_UART_1);
     // rc::dr16::init(E_UART_5);
     // rc::ht10::init(E_UART_5);
+    // power_meter::init(E_CAN_1);
 
     if ((hw_failed & BSP_HW_IMU) != 0) {
-        while (bsp_imu_init() != BSP_STATUS_OK) {
+        for (uint32_t attempt = 0; attempt < imu_retry_limit; ++attempt) {
+            if (bsp_imu_init() == BSP_STATUS_OK) {
+                hw_failed &= ~BSP_HW_IMU;
+                break;
+            }
             bsp_led_set(50, 0, 0);
-            bsp_iwdg_refresh();
-            os::task::sleep(500);
+            if (attempt + 1 < imu_retry_limit) {
+                bsp_iwdg_refresh();
+                os::task::sleep(imu_retry_delay_ms);
+            }
         }
-        hw_failed &= ~BSP_HW_IMU;
-        bsp_led_set(hw_failed == 0 ? 0 : 50, hw_failed == 0 ? 50 : 0, 0);
+        if ((hw_failed & BSP_HW_IMU) != 0) {
+            for (;;) os::task::sleep(100);
+        }
     }
-
+    logger::init_flash(logger::WARNING);
+    bsp_dwt_init();
     ins::init();
     while (!ins::ready()) os::task::sleep(5), bsp_iwdg_refresh();
 
     music::play_blocking(ready_tone);
 
     // 底盘部分
-    #ifdef COMPILE_CHASSIS
+#ifdef COMPILE_CHASSIS
     static os::queue<app::WheelFeedback> wheel_mailbox(1);
     BSP_ASSERT(os::task::static_create(
         chassis_task, &wheel_mailbox, "chassis_task", 512, os::task::Priority::HIGH
     ));
 
     BSP_ASSERT(os::task::static_create(
-        odometry_task, &wheel_mailbox, "odometry_task", 512, os::task::Priority::HIGH
-    ));
-    #endif
-
-    // 云台部分
-#ifdef COMPILE_GIMBAL
-    BSP_ASSERT(os::task::static_create(
-        gimbal_task, nullptr, "gimbal_task", 512, os::task::Priority::HIGH
+        odometry_task, &wheel_mailbox, "odometry_task", 512, os::task::Priority::MEDIUM
     ));
 #endif
 
+    // 云台部分
+#ifdef COMPILE_GIMBAL
+
+    BSP_ASSERT(os::task::static_create(
+        gimbal_task, nullptr, "gimbal_task", 512, os::task::Priority::HIGH
+    ));
+
+#endif
+
     for (;;) {
+        if (!(hw_failed & BSP_HW_ADC)) bsp_key_poll();
         if (hw_failed == 0) {
             bsp_led_set_hsv(static_cast<float>(bsp_time_get_ms() % 3000) / 3000.0f, 1.0f, 0.3f);
         }

@@ -1,4 +1,11 @@
+//
+// Created by Interweave on 2026/11/22.
+//
 #include "utils/os.h"
+#include "host_serial.hpp"
+#include "host_packets.hpp"
+#include "ins/ins.h"
+
 #include "app_config.hpp"
 #include <cstdint>
 #include "bsp/time.h"
@@ -130,7 +137,27 @@ static void gimbal_init() {
 
 
 
+[[noreturn]] void gimbal_task(void* args) {
+    BSP_ASSERT(host_serial::init(E_USB_CDC_0));
+    auto wake = xTaskGetTickCount();
     for (;;) {
+        // 上位机通信
+        host_serial::process_rx();
+        const auto data = ins::state();
+        host_packets::Imu packet{};
+        for (unsigned i = 0; i < 3; ++i) {
+            packet.raw_accel[i] = data.raw.accel[i];
+            packet.raw_gyro[i] = data.raw.gyro[i];
+            packet.accel[i] = data.accel[i];
+            packet.gyro[i] = data.gyro[i];
+        }
+        packet.temperature = data.raw.temp;
+        for (unsigned i = 0; i < 4; ++i) packet.quaternion[i] = data.q[i];
+        packet.roll = data.roll;
+        packet.pitch = data.pitch;
+        packet.yaw = data.yaw;
+        packet.yaw_total_angle = data.yaw_total_angle;
+        host_serial::send(packet);
         const auto remote = rc::dr16::state();
         const auto big_yaw_feedback = big_yaw.state();
         imu = ins::state();
@@ -176,6 +203,11 @@ static void gimbal_init() {
 
         // pitch 遥控速度测试：取消下一行注释，覆盖角度环给出的速度目标。
         // pitch_target_speed = test_pitch_speed;
+
+        // vofa部分
+        // vofa::send(E_UART_1, packet.roll, packet.pitch, packet.yaw, packet.yaw_total_angle);
+
+
 
         float pitch_output = pitch_speed_pid.update(imu.gyro[1], pitch_target_speed);
 
@@ -250,7 +282,7 @@ static void gimbal_init() {
                 imu.pitch
             );
         }
-
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(1));
         os::task::sleep(1);
     }
 }
