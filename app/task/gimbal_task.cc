@@ -176,8 +176,8 @@ static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
     target.small_yaw_vel_ff = 0.0f; // 小 yaw 摇杆速度前馈，rad/s
     target.pitch_vel_ff_raw = 0.0f; // pitch 摇杆速度前馈，rad/s
 
-    target.small_yaw_target_angle += rc.rc_r[0] * 0.010f * 0.001;
-    target.small_yaw_vel_ff = rc.rc_r[0] * 0.010f;
+    target.small_yaw_target_angle -= rc.rc_r[0] * 0.010f * 0.001;
+    target.small_yaw_vel_ff = -rc.rc_r[0] * 0.010f;
 
     target.pitch_target_angle += rc.rc_r[1] * 0.0064f * 0.001;
     target.pitch_vel_ff_raw = rc.rc_r[1] * 0.0064f;
