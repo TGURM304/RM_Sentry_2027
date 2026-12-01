@@ -12,10 +12,10 @@
 #define ROBOT_BRIEF "Sentry"
 
 // 底盘
-// #define COMPILE_CHASSIS
+#define COMPILE_CHASSIS
 
 // 云台
-#define COMPILE_GIMBAL
+// #define COMPILE_GIMBAL
 
 // 若不是同时编译云台和底盘，则启用双控制器选项
 #if !(defined(COMPILE_CHASSIS) && defined(COMPILE_GIMBAL))
@@ -56,7 +56,7 @@ namespace app {
     };
 
     inline constexpr float DRIVE_DIRECTION[4] = {
-        -1.0f, 1.0f, -1.0f, -1.0f
+        1.0f, -1.0f, -1.0f, 1.0f
     };// 驱动方向修正，沿当前舵向前进为正，取 +1 或 -1。
 
     inline constexpr float CHASSIS_SPEED_DEADBAND = 0.01f; // m/s，平移分量死区，待标定
