@@ -19,6 +19,7 @@ static msg::can_receiver<app::GimbalToChassis, E_CAN_3, 0x036> chassis_receiver;
 // 状态包共 15 个 CAN 分片，每毫秒最多发送两片，供 10 ms 周期上报。
 static msg::can_sender<app::ChassisToGimbal, E_CAN_3, 0x044> chassis_sender(2);
 static std::uint8_t motors_online = 0;
+static constexpr std::uint32_t MOTOR_TIMEOUT_MS = 100;
 
 static dji front_left_drive("fl_drive", dji::M3508, {0x01, E_CAN_1, dji::CURRENT}, 100);
 static dji rear_left_drive("rl_drive", dji::M3508, {0x02, E_CAN_1, dji::CURRENT}, 100);
@@ -48,7 +49,7 @@ static void send_msg_to_gimbal(const ChassisInput& input) {
             .current = feedback.current,
             .temperature = feedback.raw.temp,
             .online = static_cast<std::uint8_t>(
-                feedback.timestamp != 0 && now - feedback.timestamp <= 100)
+                feedback.timestamp != 0 && now - feedback.timestamp <= MOTOR_TIMEOUT_MS)
         };
     };
     auto& packet = *chassis_sender();
@@ -276,7 +277,6 @@ static void chassis_control_update(const ChassisInput& input, bool command_valid
 [[noreturn]] void chassis_task(void* args) {
     chassis_init();
 
-    uint32_t last_check_time = bsp_time_get_ms();
     std::uint8_t cout = 0;
     float vx = 0.0f; // 向前为正，m/s
     float vy = 0.0f; // 向左为正，m/s
@@ -285,18 +285,14 @@ static void chassis_control_update(const ChassisInput& input, bool command_valid
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         const auto input = chassis_input_update();
-        if (input.now - last_check_time >= 100) {
-            // TODO: 为何是100ms
-            motors_online = 1;
-            for (int i = 0; i < 4; ++i) {
-                if (input.now - input.drive[i].timestamp > 100 ||
-                    input.now - input.steer[i].timestamp > 100) {
-                    motors_online = 0;
-                    break;
-                }
+        motors_online = 1;
+        for (int i = 0; i < 4; ++i) {
+            if (input.drive[i].timestamp == 0 || input.steer[i].timestamp == 0 ||
+                input.now - input.drive[i].timestamp > MOTOR_TIMEOUT_MS ||
+                input.now - input.steer[i].timestamp > MOTOR_TIMEOUT_MS) {
+                motors_online = 0;
+                break;
             }
-
-            last_check_time = input.now;
         }
         const bool command_valid = motors_online && input.command_timestamp != 0 &&
             input.now - input.command_timestamp <= 100;
