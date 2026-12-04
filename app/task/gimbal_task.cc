@@ -381,26 +381,18 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
 
         // 上位机通信
         host_serial::process_rx();
-        // const auto& imu = input.imu;
-        // const auto& big_yaw_feedback = input.big_yaw;
-        // host_packets::Imu packet{};
-        // for (unsigned i = 0; i < 3; ++i) {
-        //     packet.raw_accel[i] = imu.raw.accel[i];
-        //     packet.raw_gyro[i] = imu.raw.gyro[i];
-        //     packet.accel[i] = imu.accel[i];
-        //     packet.gyro[i] = imu.gyro[i];
-        // }
-        // packet.temperature = imu.raw.temp;
-        // for (unsigned i = 0; i < 4; ++i) packet.quaternion[i] = imu.q[i];
-        // packet.roll = imu.roll;
-        // packet.pitch = imu.pitch;
-        // packet.yaw = imu.yaw;
-        // packet.yaw_total_angle = imu.yaw_total_angle;
-        // host_serial::send(packet);
+        const auto& imu = input.imu;
+        host_packets::Imu packet{};
+        for (unsigned i = 0; i < 3; ++i) {
+            packet.accel[i] = imu.accel[i];
+            packet.gyro[i] = imu.gyro[i];
+        }
+        for (unsigned i = 0; i < 4; ++i) packet.quaternion[i] = imu.q[i];
+        host_serial::send(packet);
 
         const bool rc_online = input.rc.valid && input.now - input.rc.timestamp <= 100;
         const bool motors_online = gimbal_motors_online(input);
-        
+
         ControlSource next_source;
         // 左拨杆：1 为 RC，0 为保持，-1 为导航。
         if (motors_online && rc_online && input.rc.s_l == 1) {

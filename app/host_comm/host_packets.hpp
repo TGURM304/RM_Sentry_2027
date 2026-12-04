@@ -8,14 +8,24 @@ namespace host_packets {
 #pragma pack(push, 1)
     struct Imu {
         static constexpr std::uint16_t ID = 0x101;
-        float raw_accel[3]{}; // m/s²
-        float raw_gyro[3]{}; // rad/s
-        float temperature{}; // °C
+
+        std::uint32_t timestamp{}; // 下位机状态快照时间，ms
+
         float accel[3]{}; // m/s²
         float gyro[3]{}; // rad/s
         float quaternion[4]{}; // w, x, y, z
-        float roll{}, pitch{}, yaw{}; // rad
-        float yaw_total_angle{}; // rad
     };
+
+    struct GimbalState {
+        static constexpr std::uint16_t ID = 0x102;
+
+        std::uint32_t timestamp{}; // 下位机状态快照时间，ms
+    };
+
+    struct GimbalCommand {
+        static constexpr std::uint16_t ID = 0x201;
+
+    };
+
 #pragma pack(pop)
 }
