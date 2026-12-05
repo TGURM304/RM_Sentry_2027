@@ -154,7 +154,7 @@ static void gimbal_init() {
     chassis_sender.init(); //通信初始化
 
     pitch_vel_ff_lpf.set_params(17.7f, 1000.0f);
-    chassis_wz_ff_lpf.set_params(0.64f, 1000.0f);
+    chassis_wz_ff_lpf.set_params(4.0f, 1000.0f);
 
     pitch_angle_pid.init({18.0, 0.0, 0.0, 0.0, 6.0});
     pitch_speed_pid.init({0.65f, 0.009f, 0.0f, 1.5f, 4.0f});
@@ -164,7 +164,7 @@ static void gimbal_init() {
     big_yaw_speed_pid.init({0.95, 0.004, 0, 1.5, 8});
     fric_left_speed_pid.init({});
     fric_right_speed_pid.init({});
-    feeder_speed_pid.init({}); //pid初始化
+    feeder_speed_pid.init({800.0f, 3.5f, 0.0f, 5000.0f, 10000.0f}); //pid初始化
 
     pitch.reset();
     big_yaw.reset();
