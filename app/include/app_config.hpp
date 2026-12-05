@@ -63,8 +63,8 @@ namespace app {
     inline constexpr float CHASSIS_WZ_DEADBAND = 0.05f;    // rad/s，旋转速度死区，待标定
     inline constexpr float STEER_COS_DEADBAND = 0.05f;     // rad，取消余弦降速的小误差区
 
-    // 旋转补偿时间，单位 s；暂设为 0，实车后调整。
-    inline constexpr float ROTATION_COMPENSATION_TIME = 0.0f;
+    // 旋转补偿时间
+    inline constexpr float ROTATION_COMPENSATION_TIME = 0.06f;
 
     // 云台 → 底盘
     struct GimbalToChassis {
