@@ -25,6 +25,12 @@ namespace host_packets {
     struct GimbalCommand {
         static constexpr std::uint16_t ID = 0x201;
 
+        std::uint8_t valid{}; // 0：无目标，1：锁定
+        std::uint8_t fire{};  // 0：停火，1：开火
+        float yaw{};          // rad
+        float pitch{};        // rad
+        float yaw_vel{};      // rad/s
+        float pitch_vel{};    // rad/s
     };
 
 #pragma pack(pop)
