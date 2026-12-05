@@ -63,6 +63,8 @@ struct GimbalInput {
     dji::feedback_t fric_left{}, fric_right{}, feeder{}, small_yaw{};
     dm::feedback_t pitch{}, big_yaw{};
     decltype(chassis_receiver.state()) chassis{};
+    host_packets::GimbalCommand host_cmd{};
+    std::uint32_t host_cmd_ms{};
 };
 
 enum class ControlSource {
@@ -94,6 +96,14 @@ static GimbalInput gimbal_input_update() {
     input.pitch = pitch.state();
     input.big_yaw = big_yaw.state();
     input.chassis = chassis_receiver.state();
+    static host_packets::GimbalCommand last_host_cmd{};
+    static std::uint32_t last_host_cmd_ms = 0;
+    host_serial::process_rx();
+    if (host_serial::receive(last_host_cmd)) {
+        last_host_cmd_ms = bsp_time_get_ms();
+    }
+    input.host_cmd = last_host_cmd;
+    input.host_cmd_ms = last_host_cmd_ms;
     // 在采集后取时间，避免反馈时间戳晚于本轮判断时间。
     input.now = bsp_time_get_ms();
     return input;
@@ -364,6 +374,97 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     );
 }
 
+static void big_yaw_follow_update(const GimbalInput& input,GimbalTarget& target) {
+    const float center_error = std::remainder(input.small_yaw.angle-3.15f,app::TWO_PI);
+    target.big_yaw_target_angle = input.big_yaw.pos +center_error;
+
+    // 用副本预估本轮小 yaw 目标速度，避免重复推进闭环 PID 状态。
+    auto angle_pid = small_yaw_angle_pid;
+    const float small_yaw_target_speed = std::clamp(
+        angle_pid.update(
+            0.0f, std::remainder(target.small_yaw_target_angle - input.imu.yaw_total_angle, app::TWO_PI)
+        ) + target.small_yaw_vel_ff,
+        -18.0f, 18.0f
+    );
+  const float chassis_wz_ff_flit = chassis_wz_ff_lpf.update(target.chassis_wz);
+    target.big_yaw_vel_ff= 0.85*small_yaw_target_speed-0.75*chassis_wz_ff_flit;
+}
+
+static void scan_target_update(GimbalTarget& target,bool reset) {
+    constexpr float kScanYawSpeed    = 2.2f;    // rad/s（~126 °/s，约 2.85 s 一圈）
+    constexpr float kScanPitchCenter = -0.115f; // rad（[-0.30, +0.07] 中点）
+    constexpr float kScanPitchAmp    = 0.185f;  // rad（覆盖 -17° ~ +4°）
+    constexpr float kScanPitchFreq   = 0.85f;   // Hz（峰值 0.99 rad/s ≈ 57 °/s）
+    constexpr float kDt              = 0.001f;  // s（1 kHz）
+    static float pitch_phase = 0.0f;
+
+    if (reset) {
+        const float norm = std::clamp(
+            (target.pitch_target_angle - kScanPitchCenter) / kScanPitchAmp, -1.0f, 1.0f
+        );
+        pitch_phase = std::asin(norm);
+    }
+    target.small_yaw_target_angle= app::wrap_angle(
+        target.small_yaw_target_angle+kScanYawSpeed*kDt);
+
+    target.small_yaw_vel_ff= kScanYawSpeed;
+
+    pitch_phase += app::TWO_PI * kScanPitchFreq * kDt;
+    if (pitch_phase >= app::TWO_PI)
+        pitch_phase -= app::TWO_PI;
+
+    target.pitch_target_angle = kScanPitchCenter + kScanPitchAmp*std::sin(pitch_phase);
+    target.pitch_vel_ff_raw = app::TWO_PI * kScanPitchFreq * kScanPitchAmp * std::cos(pitch_phase);
+
+    target.feeder_target_speed =0.0f;
+}
+
+enum class AimState : std::uint8_t
+  { SCAN,
+    LOCK,
+    HOLD };
+
+static void host_target_update(const GimbalInput& input, GimbalTarget& target, bool reset) {
+    static AimState state = AimState::SCAN;
+    static std::uint32_t lost_ms = 0;
+
+    const auto& cmd = input.host_cmd;
+    const bool has_target = input.host_cmd_ms != 0 && input.now - input.host_cmd_ms <= 200 &&
+        cmd.valid != 0 && std::isfinite(cmd.yaw) && std::isfinite(cmd.pitch);
+
+    if (reset) {
+        state = AimState::SCAN;
+        scan_target_update(target, true);
+    }
+
+    if (has_target) {
+        state = AimState::LOCK;
+        target.small_yaw_target_angle = cmd.yaw;
+        target.pitch_target_angle     = cmd.pitch;
+        target.small_yaw_vel_ff       = std::isfinite(cmd.yaw_vel) ? cmd.yaw_vel : 0.0f;
+        target.pitch_vel_ff_raw       = std::isfinite(cmd.pitch_vel) ? cmd.pitch_vel : 0.0f;
+        target.feeder_target_speed    = cmd.fire != 0 ? -4.0f : 0.0f;
+        return;
+    }
+
+    target.feeder_target_speed = 0.0f;
+    if (state == AimState::LOCK) {
+        state = AimState::HOLD;
+        lost_ms = input.now;
+        target.small_yaw_vel_ff = 0.0f;
+        target.pitch_vel_ff_raw = 0.0f;
+    }
+    else if (state == AimState::HOLD) {
+        if (input.now - lost_ms >= 800) {
+            state = AimState::SCAN;
+            scan_target_update(target, true);
+        }
+    }
+    else {
+        scan_target_update(target, false);
+    }
+}
+
 [[noreturn]] void gimbal_task(void*) {
     BSP_ASSERT(host_serial::init(E_USB_CDC_0));
 
@@ -380,9 +481,10 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
         const auto input = gimbal_input_update();
 
         // 上位机通信
-        host_serial::process_rx();
+     //   host_serial::process_rx();
         const auto& imu = input.imu;
         host_packets::Imu packet{};
+        packet.timestamp = input.now;
         for (unsigned i = 0; i < 3; ++i) {
             packet.accel[i] = imu.accel[i];
             packet.gyro[i] = imu.gyro[i];
@@ -419,9 +521,10 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
             case ControlSource::RC:
                 rc_target_update(input, target);
                 break;
-            case ControlSource::HOST:
-                // TODO: 还没写呢
-                break;
+                case ControlSource::HOST:
+                    host_target_update(input, target, source_changed);
+                    big_yaw_follow_update(input, target);
+                    break;
             case ControlSource::STOP:
                 break;
             }
