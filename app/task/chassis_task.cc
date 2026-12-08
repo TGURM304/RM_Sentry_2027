@@ -79,7 +79,7 @@ static controller::pid steer_angle_pid[4]; // 舵向角度外环
 static controller::pid steer_speed_pid[4]; // 舵向速度内环
 static float drive_current[4]{}; //轮电流原始值
 static float steer_current[4]{}; //舵电流原始值
-static constexpr float steer_speed_ff = 250.0f; //速度前馈（舵pid）系数
+static constexpr float steer_speed_ff = 50.0f; //速度前馈（舵pid）系数
 constexpr float kDriveDampingFF = 60.0f; //阻尼（速度）前馈，（轮pid）系数
 
 
@@ -100,8 +100,8 @@ static void chassis_init() {
     for (int i = 0; i < 4; ++i) {
         wheel_state[i].zero_angle = app::STEER_ZERO[i];
         drive_speed_pid[i].init(650.0f, 2.5f, 0.0f, 2000.0f, 16384.0f);
-        steer_angle_pid[i].init(20.0f, 0.0f, 0.0f, 5.0f, 16.0);
-        steer_speed_pid[i].init(900.0f, 10.0f, 0.0f, 10000.0f, 16384.0f);
+        steer_angle_pid[i].init(18.0f, 0.0f, 0.0f, 5.0f, 16.0);
+        steer_speed_pid[i].init(550.0f, 5.0f, 0.0f, 10000.0f, 16384.0f);
     }
 } //初始化电机，通信，零点，pid
 
@@ -307,15 +307,22 @@ static void chassis_control_update(const ChassisInput& input, bool command_valid
         }
 
         vofa::send(
-            E_UART_1,
-            wheel_state[0].target_speed, // i0：左前目标速度
-            wheel_state[0].wheel_speed, // i1：左前实际速度
-            wheel_state[1].target_speed, // i2：左后目标速度
-            wheel_state[1].wheel_speed, // i3：左后实际速度
-            wheel_state[2].target_speed, // i4：右后目标速度
-            wheel_state[2].wheel_speed, // i5：右后实际速度
-            wheel_state[3].target_speed, // i6：右前目标速度
-            wheel_state[3].wheel_speed, // i7：右前实际速度
+             E_UART_1,
+            // wheel_state[0].target_speed, // i0：左前目标速度
+            // wheel_state[0].wheel_speed, // i1：左前实际速度
+            // wheel_state[1].target_speed, // i2：左后目标速度
+            // wheel_state[1].wheel_speed, // i3：左后实际速度
+            // wheel_state[2].target_speed, // i4：右后目标速度
+            
+            // wheel_state[2].wheel_speed, // i5：右后实际速度
+            // wheel_state[3].target_speed, // i6：右前目标速度
+            // wheel_state[3].wheel_speed, // i7：右前实际速度
+            wheel_state[0].target_angle * 57.2957795f, // i8：四号舵轮目标角度，°
+            wheel_state[0].steer_angle * 57.2957795f, // i9：四号舵轮实际角度，°
+            wheel_state[1].target_angle * 57.2957795f, // i8：四号舵轮目标角度，°
+            wheel_state[1].steer_angle * 57.2957795f, // i9：四号舵轮实际角度，°
+            wheel_state[2].target_angle * 57.2957795f, // i8：四号舵轮目标角度，°
+            wheel_state[2].steer_angle * 57.2957795f, // i9：四号舵轮实际角度，°
             wheel_state[3].target_angle * 57.2957795f, // i8：四号舵轮目标角度，°
             wheel_state[3].steer_angle * 57.2957795f // i9：四号舵轮实际角度，°
         );
