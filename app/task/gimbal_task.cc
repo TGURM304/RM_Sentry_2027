@@ -154,7 +154,7 @@ static void gimbal_init() {
     chassis_sender.init(); //通信初始化
 
     pitch_vel_ff_lpf.set_params(17.7f, 1000.0f);
-    chassis_wz_ff_lpf.set_params(4.0f, 1000.0f);
+    chassis_wz_ff_lpf.set_params(4.9f, 1000.0f);
 
     pitch_angle_pid.init({18.0, 0.0, 0.0, 0.0, 6.0});
     pitch_speed_pid.init({0.65f, 0.009f, 0.0f, 1.5f, 4.0f});
@@ -225,18 +225,8 @@ static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
     const float center_error = std::remainder(input.small_yaw.angle - 3.15f, 6.2831853f);
     target.big_yaw_target_angle = input.big_yaw.pos + center_error;
 
-    // 用副本预估本轮小 yaw 目标速度，避免重复推进闭环 PID 状态。
-    auto angle_pid = small_yaw_angle_pid;
-    const float small_yaw_target_speed = std::clamp(
-        angle_pid.update(
-            0.0f, std::remainder(target.small_yaw_target_angle - input.imu.yaw_total_angle, 6.2831853f)
-        ) + target.small_yaw_vel_ff,
-        -18.0f, 18.0f
-    );
     const float chassis_wz_ff_filt = chassis_wz_ff_lpf.update(target.chassis_wz);
-    target.big_yaw_vel_ff =
-        0.85f * small_yaw_target_speed // 大 yaw 跟随小 yaw 的速度前馈
-        - 0.75f * chassis_wz_ff_filt; // 小陀螺底盘反向前馈
+    target.big_yaw_vel_ff =0.90f * target.small_yaw_vel_ff- 1.01f * chassis_wz_ff_filt;
 }
 
 static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target) {
@@ -269,7 +259,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
 
     float pitch_output = pitch_speed_pid.update(imu.gyro[1], pitch_target_speed);
 
-    pitch_gravity_feedforward = 0.590f * std::cos(imu.pitch) + 0.200f * std::sin(imu.pitch);
+    pitch_gravity_feedforward = 1.085f * std::cos(imu.pitch) + 0.055f * std::sin(imu.pitch);
 
     pitch.control(
         0, 0, 0, 0,
@@ -303,6 +293,10 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     float big_yaw_output = big_yaw_speed_pid.update(
         big_yaw_feedback.vel, big_yaw_target_speed
     );
+    const float big_yaw_fric_ff =
+        0.24f * std::tanh(big_yaw_target_speed / 0.4f) + 0.0055f * big_yaw_target_speed;
+    
+    big_yaw_output = std::clamp(big_yaw_output + big_yaw_fric_ff, -8.0f, 8.0f);
 
     big_yaw.control(0, 0, 0, 0, big_yaw_output);
     //大yaw控制计算
