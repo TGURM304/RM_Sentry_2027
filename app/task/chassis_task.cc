@@ -100,8 +100,8 @@ static void chassis_init() {
     for (int i = 0; i < 4; ++i) {
         wheel_state[i].zero_angle = app::STEER_ZERO[i];
         drive_speed_pid[i].init(650.0f, 2.5f, 0.0f, 2000.0f, 16384.0f);
-        steer_angle_pid[i].init(20.0f, 0.0f, 0.0f, 5.0f, 16.0);
-        steer_speed_pid[i].init(900.0f, 10.0f, 0.0f, 10000.0f, 16384.0f);
+        steer_angle_pid[i].init(18.0f, 0.0f, 0.0f, 5.0f, 16.0);
+        steer_speed_pid[i].init(550.0f, 5.0f, 0.0f, 10000.0f, 16384.0f);
     }
 } //初始化电机，通信，零点，pid
 

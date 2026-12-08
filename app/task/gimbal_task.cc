@@ -162,8 +162,8 @@ static void gimbal_init() {
     small_yaw_speed_pid.init({4500, 55, 0, 6000, 16384});
     big_yaw_angle_pid.init({10, 0, 0, 0, 12});
     big_yaw_speed_pid.init({0.95, 0.004, 0, 1.5, 8});
-    fric_left_speed_pid.init({});
-    fric_right_speed_pid.init({});
+    fric_left_speed_pid.init({2200.0f, 1.2f, 0.0f, 1000.0f, 16384.0f});
+    fric_right_speed_pid.init({2200.0f, 1.2f, 0.0f, 1000.0f, 16384.0f});
     feeder_speed_pid.init({800.0f, 3.5f, 0.0f, 5000.0f, 10000.0f}); //pid初始化
 
     pitch.reset();
@@ -216,8 +216,8 @@ static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
     target.chassis_wz = -rc.reserved / 660.0f * 8;
 
     if (rc.s_r == 1) {
-        target.fric_left_target_speed = 33.0f;
-        target.fric_right_target_speed = -33.0f;
+        target.fric_left_target_speed = -33.0f;
+        target.fric_right_target_speed = 33.0f;
         target.feeder_target_speed = -4.0f;
         //发射机构控制
     }
