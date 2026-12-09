@@ -322,25 +322,66 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
 
     //大yaw控制计算
 
-    if (shooter_motors_online(input)) {
-        fric_left.update(
-            fric_left_speed_pid.update(input.fric_left.speed, target.fric_left_target_speed)
-        );
-        fric_right.update(
-            fric_right_speed_pid.update(input.fric_right.speed, target.fric_right_target_speed)
-        );
-        feeder.update(
-            feeder_speed_pid.update(input.feeder.speed, target.feeder_target_speed)
-        );
-    }
-    else {
-        fric_left_speed_pid.clear();
-        fric_right_speed_pid.clear();
-        feeder_speed_pid.clear();
-        fric_left.update(0.0f);
-        fric_right.update(0.0f);
-        feeder.update(0.0f);
-    }
+    static bool backing = false;
+    static std::uint32_t jam_ms = 0, back_ms = 0;
+
+        if (!shooter_motors_online(input)) {
+            backing = false;
+            jam_ms = 0;
+            fric_left_speed_pid.clear();
+            fric_right_speed_pid.clear();
+            feeder_speed_pid.clear();
+            fric_left.update(0.0f);
+            fric_right.update(0.0f);
+            feeder.update(0.0f);
+        }
+        else {
+            // 1. 摩擦轮：防射反钳位 + 速度闭环 + 就绪判定
+            const float fl_cmd = std::min(target.fric_left_target_speed, 0.0f);
+            const float fr_cmd = std::max(target.fric_right_target_speed, 0.0f);
+            fric_left.update(fric_left_speed_pid.update(input.fric_left.speed, fl_cmd));
+            fric_right.update(fric_right_speed_pid.update(input.fric_right.speed, fr_cmd));
+
+            const bool fric_ready = (fl_cmd <= -10.0f && fr_cmd >= 10.0f) &&
+                                    (input.fric_left.speed <= fl_cmd + 3.0f) &&
+                                    (input.fric_right.speed >= fr_cmd - 3.0f);
+
+            // 2. 拨弹盘状态更新
+            if (!fric_ready) {
+                backing = false;
+                jam_ms = 0;
+            }
+            else if (backing) {
+                if (input.now - back_ms >= 300) {
+                    backing = false;
+                    jam_ms = 0;
+                    feeder_speed_pid.clear();
+                }
+            }
+            else if (target.feeder_target_speed < -0.5f &&
+                     std::fabs(input.feeder.current) > 4.5f &&
+                     std::fabs(input.feeder.speed) < 0.5f) {
+                if (jam_ms == 0) jam_ms = input.now;
+                if (input.now - jam_ms >= 300) {
+                    backing = true;
+                    back_ms = input.now;
+                    feeder_speed_pid.clear();
+                }
+            }
+            else {
+                jam_ms = 0;
+            }
+
+            // 3. 拨弹盘统一输出
+            if (backing) {
+                feeder.update(2500.0f);
+            }
+            else {
+                const float fd_cmd = fric_ready ? target.feeder_target_speed : 0.0f;
+                feeder.update(feeder_speed_pid.update(input.feeder.speed, fd_cmd));
+            }
+        }
+
     //发射机构控制以及计算
 
     vofa::send(
