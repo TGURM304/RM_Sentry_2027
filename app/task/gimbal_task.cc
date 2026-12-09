@@ -262,6 +262,20 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     constexpr float kPitchMax = 0.37f; // +21.20°
     constexpr float kSoftZone = 0.08f; // 前馈衰减区
 
+    static std::uint32_t dm_enable_ms = 0;
+    if (input.now - dm_enable_ms >= 50) {
+        if (input.pitch.err == 0 || input.pitch.err == 0xD) {
+            pitch.reset();
+            pitch.enable();
+        }
+        if (input.big_yaw.err == 0 || input.big_yaw.err == 0xD) {
+            big_yaw.reset();
+            big_yaw.enable();
+        }
+        dm_enable_ms = input.now;
+    }
+    //防止达妙掉线，每50ms检测进行使能
+
     target.pitch_target_angle = std::clamp(target.pitch_target_angle, kPitchMin, kPitchMax);
     if (target.pitch_vel_ff_raw > 0.0f) {
         target.pitch_vel_ff_raw *= std::clamp((kPitchMax - target.pitch_target_angle) / kSoftZone, 0.0f, 1.0f);
