@@ -185,6 +185,7 @@ static void gimbal_init() {
     big_yaw.enable();
 }
 
+
 static void gimbal_control_reset(const GimbalInput& input, GimbalTarget& target) {
     target = {};
     target.small_yaw_target_angle = input.imu.yaw_total_angle;
@@ -269,7 +270,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
         target.pitch_vel_ff_raw *= std::clamp((target.pitch_target_angle - kPitchMin) / kSoftZone, 0.0f, 1.0f);
     }
 
-    pitch_speed_feedforward = pitch_vel_ff_lpf.update(0.85f * target.pitch_vel_ff_raw);
+    pitch_speed_feedforward = pitch_vel_ff_lpf.update(0.92f * target.pitch_vel_ff_raw);
 
     float pitch_target_speed = std::clamp(
         pitch_angle_pid.update(imu.pitch, target.pitch_target_angle)
@@ -319,7 +320,6 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
 
     big_yaw.control(0, 0, 0, 0, big_yaw_output);
 
-    big_yaw.control(0, 0, 0, 0, big_yaw_output);
     //大yaw控制计算
 
     if (shooter_motors_online(input)) {
@@ -370,11 +370,13 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
 
 static void big_yaw_follow_update(const GimbalInput& input, GimbalTarget& target) {
     const float center_error = std::remainder(input.small_yaw.angle - 3.15f, app::TWO_PI);
-    target.big_yaw_target_angle = input.big_yaw.pos + center_error;
+    // 平滑软死区：小误差(±10°内)柔化增益防乱晃，大误差(>20°)平滑拉满全速追中
+    const float soft_gain = 0.25f + 0.75f * std::tanh(std::fabs(center_error) / 0.26f);
+    target.big_yaw_target_angle = input.big_yaw.pos + soft_gain * center_error;
 
     const float chassis_wz_ff_filt = chassis_wz_ff_lpf.update(target.chassis_wz);
-    // 仅前馈主动转向速度意图，切断小 yaw 高频抗扰反灌；小陀螺前馈补齐至 -1.01
-    target.big_yaw_vel_ff = 0.90f * target.small_yaw_vel_ff - 1.01f * chassis_wz_ff_filt;
+
+    target.big_yaw_vel_ff = (0.90f * soft_gain) * target.small_yaw_vel_ff - 1.01f * chassis_wz_ff_filt;
 }
 
 static void scan_target_update(GimbalTarget& target,bool reset) {
