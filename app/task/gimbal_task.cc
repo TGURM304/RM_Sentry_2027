@@ -465,6 +465,10 @@ static void host_target_update(const GimbalInput& input, GimbalTarget& target, b
     static AimState state = AimState::SCAN;
     static std::uint32_t lost_ms = 0;
 
+    const bool fire_allowed = (input.rc.s_r == 1);
+    target.fric_left_target_speed  = fire_allowed ? -33.0f : 0.0f;
+    target.fric_right_target_speed = fire_allowed ?  33.0f : 0.0f;
+
     const auto& cmd = input.host_cmd;
     const bool has_target = input.host_cmd_ms != 0 && input.now - input.host_cmd_ms <= 200 &&
         cmd.valid != 0 && std::isfinite(cmd.yaw) && std::isfinite(cmd.pitch);
@@ -480,7 +484,7 @@ static void host_target_update(const GimbalInput& input, GimbalTarget& target, b
         target.pitch_target_angle     = cmd.pitch;
         target.small_yaw_vel_ff       = std::isfinite(cmd.yaw_vel) ? cmd.yaw_vel : 0.0f;
         target.pitch_vel_ff_raw       = std::isfinite(cmd.pitch_vel) ? cmd.pitch_vel : 0.0f;
-        target.feeder_target_speed    = cmd.fire != 0 ? -4.0f : 0.0f;
+        target.feeder_target_speed    = (fire_allowed && cmd.fire != 0) ? -4.0f : 0.0f;
         return;
     }
 
@@ -493,8 +497,8 @@ static void host_target_update(const GimbalInput& input, GimbalTarget& target, b
     }
     else if (state == AimState::HOLD) {
         if (input.now - lost_ms >= 800) {
-           // state = AimState::SCAN;
-           // scan_target_update(target, true);
+            state = AimState::SCAN;
+            scan_target_update(target, true);
         }
     }
     else {
