@@ -59,6 +59,7 @@ static void send_msg_to_gimbal(const ChassisInput& input) {
         packet.steer[i] = motor_state(input.steer[i]);
         packet.motors_online &= packet.drive[i].online & packet.steer[i].online;
     }
+    packet.wz = input.imu.gyro[2];
     chassis_sender.send();
 }
 

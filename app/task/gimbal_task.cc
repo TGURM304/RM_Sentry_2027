@@ -165,6 +165,7 @@ static void gimbal_init() {
 
     pitch_vel_ff_lpf.set_params(17.7f, 1000.0f);
     chassis_wz_ff_lpf.set_params(4.9f, 1000.0f);
+    chassis_wz_ff_lpf.set_params(18.0f, 1000.0f);
 
     pitch_angle_pid.init({18.0, 0.0, 0.0, 0.0, 6.0});
     pitch_speed_pid.init({0.65f, 0.009f, 0.0f, 1.5f, 4.0f});
@@ -244,10 +245,12 @@ static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
         ) + target.small_yaw_vel_ff,
         -18.0f, 18.0f
     );
-    const float chassis_wz_ff_filt = chassis_wz_ff_lpf.update(target.chassis_wz);
+    const bool wz_ok = input.chassis.timestamp != 0 && input.now - input.chassis.timestamp <= 50;
+    const float chassis_wz_ff_filt = chassis_wz_ff_lpf.update(wz_ok ? input.chassis.data.wz : target.chassis_wz);
+
     target.big_yaw_vel_ff =
         0.85f * small_yaw_target_speed // 大 yaw 跟随小 yaw 的速度前馈
-        - 0.75f * chassis_wz_ff_filt; // 小陀螺底盘反向前馈
+        - 1.00f * chassis_wz_ff_filt;  // 小陀螺底盘反向前馈
 }
 
 static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target) {
@@ -429,9 +432,10 @@ static void big_yaw_follow_update(const GimbalInput& input, GimbalTarget& target
     const float soft_gain = 0.25f + 0.75f * std::tanh(std::fabs(center_error) / 0.26f);
     target.big_yaw_target_angle = input.big_yaw.pos + soft_gain * center_error;
 
-    const float chassis_wz_ff_filt = chassis_wz_ff_lpf.update(target.chassis_wz);
+    const bool wz_ok = input.chassis.timestamp != 0 && input.now - input.chassis.timestamp <= 50;
+    const float chassis_wz_ff_filt = chassis_wz_ff_lpf.update(wz_ok ? input.chassis.data.wz : target.chassis_wz);
 
-    target.big_yaw_vel_ff = (0.90f * soft_gain) * target.small_yaw_vel_ff - 1.01f * chassis_wz_ff_filt;
+    target.big_yaw_vel_ff = (0.90f * soft_gain) * target.small_yaw_vel_ff - 1.00f * chassis_wz_ff_filt;
 }
 
 static void scan_target_update(GimbalTarget& target,bool reset) {
