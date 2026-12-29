@@ -154,7 +154,7 @@ static void wheel_state_update(
 
         if (fabsf(angle_error) >= app::STEER_COS_DEADBAND) {
             const float cos_angle = fmaxf(0.0f, cosf(angle_error));
-            wheel.target_speed *= cos_angle * cos_angle * cos_angle;
+            wheel.target_speed *= cos_angle ; //舵轮余弦降速暂时降为1次方
         }
     }
 } //更新轮组状态
@@ -215,7 +215,7 @@ static void chassis_target_update(const ChassisInput& input, float vx, float vy,
         app::DRIVE_DIRECTION[3], vx + rotate, vy + rotate
     );
 
-    constexpr float kMaxWheelSpeed = 45.0f; // rad/s，(进一步限幅)
+    constexpr float kMaxWheelSpeed = 450.0f; // rad/s，(进一步限幅)
     float max_target_speed = 0.0f;
     for (int i = 0; i < 4; ++i) {
         max_target_speed = fmaxf(max_target_speed, fabsf(wheel_state[i].target_speed));
