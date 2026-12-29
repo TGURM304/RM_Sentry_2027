@@ -12,10 +12,10 @@
 #define ROBOT_BRIEF "Sentry"
 
 // 底盘
-// #define COMPILE_CHASSIS
+#define COMPILE_CHASSIS
 
 // 云台
-#define COMPILE_GIMBAL
+// #define COMPILE_GIMBAL
 
 // 若不是同时编译云台和底盘，则启用双控制器选项
 #if !(defined(COMPILE_CHASSIS) && defined(COMPILE_GIMBAL))
@@ -52,7 +52,7 @@ namespace app {
         7812.0f * STEER_COUNT_TO_RAD,
         6432.0f * STEER_COUNT_TO_RAD,
         3086.0f * STEER_COUNT_TO_RAD,
-        1705.0f * STEER_COUNT_TO_RAD
+        7849.0f * STEER_COUNT_TO_RAD
     };
 
     inline constexpr float DRIVE_DIRECTION[4] = {

@@ -160,8 +160,8 @@ static void gimbal_init() {
     pitch_speed_pid.init({0.65f, 0.009f, 0.0f, 1.5f, 4.0f});
     small_yaw_angle_pid.init({20, 0, 0, 0, 18});
     small_yaw_speed_pid.init({4500, 55, 0, 6000, 16384});
-    big_yaw_angle_pid.init({10, 0, 0, 0, 12});
-    big_yaw_speed_pid.init({0.95, 0.004, 0, 1.5, 8});
+    big_yaw_angle_pid.init({7.5f, 0, 0, 0, 12});
+    big_yaw_speed_pid.init({0.95f, 0.0015f, 0, 0.30f, 8});
     fric_left_speed_pid.init({2200.0f, 1.2f, 0.0f, 1000.0f, 16384.0f});
     fric_right_speed_pid.init({2200.0f, 1.2f, 0.0f, 1000.0f, 16384.0f});
     feeder_speed_pid.init({800.0f, 3.5f, 0.0f, 5000.0f, 10000.0f}); //pid初始化
@@ -294,7 +294,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
         big_yaw_feedback.vel, big_yaw_target_speed
     );
     const float big_yaw_fric_ff =
-        0.24f * std::tanh(big_yaw_target_speed / 0.4f) + 0.0055f * big_yaw_target_speed;
+        0.12f * std::tanh(big_yaw_target_speed / 0.8f) + 0.0055f * big_yaw_target_speed;
     
     big_yaw_output = std::clamp(big_yaw_output + big_yaw_fric_ff, -8.0f, 8.0f);
 
@@ -345,16 +345,24 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     // );
     vofa::send(
         E_UART_1,
-        target.pitch_target_angle * 57.2957795f, // i0：目标角度，°
-        imu.pitch * 57.2957795f, // i1：INS 实际角度，°
-        pitch_target_speed, // i2：目标角速度，rad/s
-        imu.gyro[1], // i3：INS 实际角速度，rad/s
-        pitch_output
-        + pitch_accel_feedforward
-        + pitch_gravity_feedforward, // i4：含前馈的力矩指令，N·m
-        input.pitch.torque, // i5：电机回报力矩，N·m
-        input.pitch.pos, // i6：电机编码器位置，rad
-        input.pitch.timestamp // i7：最近电机反馈时间，ms
+        input.big_yaw.torque,
+        input.big_yaw.pos,
+        input.small_yaw.torque,
+        input.small_yaw.angle,
+        big_yaw_target_speed,
+        big_yaw_feedback.vel,
+        big_yaw_output
+
+        // target.pitch_target_angle * 57.2957795f, // i0：目标角度，°
+        // imu.pitch * 57.2957795f, // i1：INS 实际角度，°
+        // pitch_target_speed, // i2：目标角速度，rad/s
+        // imu.gyro[1], // i3：INS 实际角速度，rad/s
+        // pitch_output
+        // + pitch_accel_feedforward
+        // + pitch_gravity_feedforward, // i4：含前馈的力矩指令，N·m
+        // input.pitch.torque, // i5：电机回报力矩，N·m
+        // input.pitch.pos, // i6：电机编码器位置，rad
+        // input.pitch.timestamp // i7：最近电机反馈时间，ms
     );
 }
 
