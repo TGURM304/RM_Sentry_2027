@@ -160,8 +160,8 @@ static void gimbal_init() {
     pitch_speed_pid.init({0.65f, 0.009f, 0.0f, 1.5f, 4.0f});
     small_yaw_angle_pid.init({20, 0, 0, 0, 18});
     small_yaw_speed_pid.init({4500, 55, 0, 6000, 16384});
-    big_yaw_angle_pid.init({7.5f, 0, 0, 0, 12});
-    big_yaw_speed_pid.init({0.95f, 0.0015f, 0, 0.30f, 8});
+    big_yaw_angle_pid.init({7.5, 0, 0, 0, 12});
+    big_yaw_speed_pid.init({0.95, 0.0015, 0, 0.3, 8});
     fric_left_speed_pid.init({2200.0f, 1.2f, 0.0f, 1000.0f, 16384.0f});
     fric_right_speed_pid.init({2200.0f, 1.2f, 0.0f, 1000.0f, 16384.0f});
     feeder_speed_pid.init({800.0f, 3.5f, 0.0f, 5000.0f, 10000.0f}); //pid初始化
@@ -216,9 +216,9 @@ static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
     target.chassis_wz = -rc.reserved / 660.0f * 8;
 
     if (rc.s_r == 1) {
-        target.fric_left_target_speed = -33.0f;
-        target.fric_right_target_speed = 33.0f;
-        target.feeder_target_speed = -4.0f;
+        target.fric_left_target_speed = -40.0f;
+        target.fric_right_target_speed = 40.0f;
+        target.feeder_target_speed = -6.0f;
         //发射机构控制
     }
 
@@ -241,6 +241,19 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     constexpr float kPitchMax = 0.37f; // +21.20°
     constexpr float kSoftZone = 0.08f; // 前馈衰减区
 
+    static std::uint32_t dm_enable_ms = 0;
+    if (input.now - dm_enable_ms >= 50) {
+        if (input.pitch.err == 0 || input.pitch.err == 0xD) {
+            pitch.reset();
+            pitch.enable();
+        }
+        if (input.big_yaw.err == 0 || input.big_yaw.err == 0xD) {
+            big_yaw.reset();
+            big_yaw.enable();
+        }
+        dm_enable_ms = input.now;
+    }
+
     target.pitch_target_angle = std::clamp(target.pitch_target_angle, kPitchMin, kPitchMax);
     if (target.pitch_vel_ff_raw > 0.0f) {
         target.pitch_vel_ff_raw *= std::clamp((kPitchMax - target.pitch_target_angle) / kSoftZone, 0.0f, 1.0f);
@@ -249,7 +262,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
         target.pitch_vel_ff_raw *= std::clamp((target.pitch_target_angle - kPitchMin) / kSoftZone, 0.0f, 1.0f);
     }
 
-    pitch_speed_feedforward = pitch_vel_ff_lpf.update(0.85f * target.pitch_vel_ff_raw);
+    pitch_speed_feedforward = pitch_vel_ff_lpf.update(0.92f * target.pitch_vel_ff_raw);
 
     float pitch_target_speed = std::clamp(
         pitch_angle_pid.update(imu.pitch, target.pitch_target_angle)
@@ -301,25 +314,66 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     big_yaw.control(0, 0, 0, 0, big_yaw_output);
     //大yaw控制计算
 
-    if (shooter_motors_online(input)) {
-        fric_left.update(
-            fric_left_speed_pid.update(input.fric_left.speed, target.fric_left_target_speed)
-        );
-        fric_right.update(
-            fric_right_speed_pid.update(input.fric_right.speed, target.fric_right_target_speed)
-        );
-        feeder.update(
-            feeder_speed_pid.update(input.feeder.speed, target.feeder_target_speed)
-        );
-    }
-    else {
-        fric_left_speed_pid.clear();
-        fric_right_speed_pid.clear();
-        feeder_speed_pid.clear();
-        fric_left.update(0.0f);
-        fric_right.update(0.0f);
-        feeder.update(0.0f);
-    }
+    static bool backing = false;
+    static std::uint32_t jam_ms = 0, back_ms = 0;
+
+        if (!shooter_motors_online(input)) {
+            backing = false;
+            jam_ms = 0;
+            fric_left_speed_pid.clear();
+            fric_right_speed_pid.clear();
+            feeder_speed_pid.clear();
+            fric_left.update(0.0f);
+            fric_right.update(0.0f);
+            feeder.update(0.0f);
+        }
+        else {
+            // 1. 摩擦轮：防射反钳位 + 速度闭环 + 就绪判定
+            const float fl_cmd = std::min(target.fric_left_target_speed, 0.0f);
+            const float fr_cmd = std::max(target.fric_right_target_speed, 0.0f);
+            fric_left.update(fric_left_speed_pid.update(input.fric_left.speed, fl_cmd));
+            fric_right.update(fric_right_speed_pid.update(input.fric_right.speed, fr_cmd));
+
+            const bool fric_ready = (fl_cmd <= -10.0f && fr_cmd >= 10.0f) &&
+                                    (input.fric_left.speed <= fl_cmd + 3.0f) &&
+                                    (input.fric_right.speed >= fr_cmd - 3.0f);
+
+            // 2. 拨弹盘状态更新
+            if (!fric_ready) {
+                backing = false;
+                jam_ms = 0;
+            }
+            else if (backing) {
+                if (input.now - back_ms >= 300) {
+                    backing = false;
+                    jam_ms = 0;
+                    feeder_speed_pid.clear();
+                }
+            }
+            else if (target.feeder_target_speed < -0.5f &&
+                     std::fabs(input.feeder.current) > 4.5f &&
+                     std::fabs(input.feeder.speed) < 0.5f) {
+                if (jam_ms == 0) jam_ms = input.now;
+                if (input.now - jam_ms >= 300) {
+                    backing = true;
+                    back_ms = input.now;
+                    feeder_speed_pid.clear();
+                }
+            }
+            else {
+                jam_ms = 0;
+            }
+
+            // 3. 拨弹盘统一输出
+            if (backing) {
+                feeder.update(2500.0f);
+            }
+            else {
+                const float fd_cmd = fric_ready ? target.feeder_target_speed : 0.0f;
+                feeder.update(feeder_speed_pid.update(input.feeder.speed, fd_cmd));
+            }
+        }
+
     //发射机构控制以及计算
 
     // vofa::send(
@@ -345,24 +399,16 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     // );
     vofa::send(
         E_UART_1,
-        input.big_yaw.torque,
-        input.big_yaw.pos,
-        input.small_yaw.torque,
-        input.small_yaw.angle,
-        big_yaw_target_speed,
-        big_yaw_feedback.vel,
-        big_yaw_output
-
-        // target.pitch_target_angle * 57.2957795f, // i0：目标角度，°
-        // imu.pitch * 57.2957795f, // i1：INS 实际角度，°
-        // pitch_target_speed, // i2：目标角速度，rad/s
-        // imu.gyro[1], // i3：INS 实际角速度，rad/s
-        // pitch_output
-        // + pitch_accel_feedforward
-        // + pitch_gravity_feedforward, // i4：含前馈的力矩指令，N·m
-        // input.pitch.torque, // i5：电机回报力矩，N·m
-        // input.pitch.pos, // i6：电机编码器位置，rad
-        // input.pitch.timestamp // i7：最近电机反馈时间，ms
+        target.pitch_target_angle * 57.2957795f, // i0：目标角度，°
+        imu.pitch * 57.2957795f, // i1：INS 实际角度，°
+        pitch_target_speed, // i2：目标角速度，rad/s
+        imu.gyro[1], // i3：INS 实际角速度，rad/s
+        pitch_output
+        + pitch_accel_feedforward
+        + pitch_gravity_feedforward, // i4：含前馈的力矩指令，N·m
+        input.pitch.torque, // i5：电机回报力矩，N·m
+        input.pitch.pos, // i6：电机编码器位置，rad
+        input.pitch.timestamp // i7：最近电机反馈时间，ms
     );
 }
 
