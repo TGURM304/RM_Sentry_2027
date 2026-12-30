@@ -225,8 +225,10 @@ static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
     const float center_error = std::remainder(input.small_yaw.angle - 3.15f, 6.2831853f);
     target.big_yaw_target_angle = input.big_yaw.pos + center_error;
 
-    const float chassis_wz_ff_filt = chassis_wz_ff_lpf.update(target.chassis_wz);
-    target.big_yaw_vel_ff =0.90f * target.small_yaw_vel_ff- 1.01f * chassis_wz_ff_filt;
+    const float chassis_wz = (input.chassis.timestamp && input.now - input.chassis.timestamp <= 100)
+        ? input.chassis.data.wz
+        : chassis_wz_ff_lpf.update(target.chassis_wz);
+    target.big_yaw_vel_ff = 0.90f * target.small_yaw_vel_ff - 1.0f * chassis_wz;
 }
 
 static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target) {

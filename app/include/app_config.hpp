@@ -12,10 +12,10 @@
 #define ROBOT_BRIEF "Sentry"
 
 // 底盘
-// #define COMPILE_CHASSIS
+#define COMPILE_CHASSIS
 
 // 云台
-#define COMPILE_GIMBAL
+//#define COMPILE_GIMBAL
 
 // 若不是同时编译云台和底盘，则启用双控制器选项
 #if !(defined(COMPILE_CHASSIS) && defined(COMPILE_GIMBAL))
@@ -87,6 +87,7 @@ namespace app {
         std::uint8_t motors_online{}; // 1：八个电机反馈均未超时；0：尚未确认或存在超时
         ChassisMotorState drive[4]{};
         ChassisMotorState steer[4]{};
+        float wz{}; // 下板实测底盘角速度，rad/s
     } __attribute__((packed));
 
     // 用于里程计
