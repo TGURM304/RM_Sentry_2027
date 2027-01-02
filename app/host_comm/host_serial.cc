@@ -36,7 +36,7 @@ namespace host_serial {
         buffer_input(data, size);
     }
 
-    static void cdc_input(const std::uint8_t* data, std::size_t size) {
+    static void cdc_input(bsp_serial_t, const std::uint8_t* data, std::size_t size) {
         detail::critical lock;
         sync_session();
         buffer_input(data, size);
@@ -69,7 +69,7 @@ namespace host_serial {
     bool init(bsp_serial_t port) {
         if (port != E_USB_CDC_0 || !claim()) return false;
         const bool ok = bsp_usb_cdc_count() != 0 &&
-            bsp_usb_cdc_set_callback(cdc_input) == BSP_STATUS_OK;
+            bsp_serial_set_callback(port, cdc_input) == BSP_STATUS_OK;
         return finish(port, 50, ok);
     }
 

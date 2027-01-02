@@ -20,7 +20,6 @@ extern "C" {
 #endif
 
 /* USB RX callbacks execute in the USB ISR and must be bounded and non-blocking. */
-typedef void (*bsp_usb_cdc_callback_t)(const uint8_t *data, size_t len);
 typedef void (*bsp_usb_winusb_callback_t)(const uint8_t *data, size_t len);
 
 /* Each block is 512 bytes. The disk and its context must outlive USB.
@@ -38,17 +37,19 @@ typedef struct {
 } bsp_usb_config_t;
 
 /* A zeroed config leaves USB disconnected.
- * CDC capacity is max(1, USB_CDC_COUNT). WinUSB requires USB_WINUSB_ENABLE. */
+ * CDC capacity is max(1, USB_CDC_COUNT). WinUSB requires USB_WINUSB_ENABLE.
+ * For automatic recovery without a disk, initialize from an ordinary task
+ * outside critical sections. Startup may wait for space in the timer queue. */
 bsp_status_t bsp_usb_init(const bsp_usb_config_t *config);
-/* A single task must poll while a disk is attached. Each call serves at most one sector. */
+/* With a disk, one task must poll for endpoint recovery and up to one sector
+ * per call. Without a disk, polling is optional and retries endpoints now. */
 void bsp_usb_poll(void);
 bool bsp_usb_is_configured(void);
 uint8_t bsp_usb_cdc_count(void);
 
-/* Single-port CDC entry points use CDC 0. Its handler can be replaced before or after enumeration. */
+/* CDC transmit helpers use CDC 0. */
 bsp_status_t bsp_usb_cdc_send(const uint8_t *data, uint16_t len);
 bsp_status_t bsp_usb_cdc_printf(const char *fmt, ...);
-bsp_status_t bsp_usb_cdc_set_callback(bsp_usb_cdc_callback_t callback);
 
 /* Keep the 4-byte-aligned TX buffer valid and unchanged until bsp_usb_winusb_tx_busy() is false. */
 bsp_status_t bsp_usb_winusb_send(const uint8_t *data, uint16_t len);
