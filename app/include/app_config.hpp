@@ -12,10 +12,10 @@
 #define ROBOT_BRIEF "Sentry"
 
 // 底盘
-#define COMPILE_CHASSIS
+// #define COMPILE_CHASSIS
 
 // 云台
-//#define COMPILE_GIMBAL
+#define COMPILE_GIMBAL
 
 // 若不是同时编译云台和底盘，则启用双控制器选项
 #if !(defined(COMPILE_CHASSIS) && defined(COMPILE_GIMBAL))
@@ -65,6 +65,17 @@ namespace app {
 
     // 旋转补偿时间
     inline constexpr float ROTATION_COMPENSATION_TIME = 0.06f;
+
+    // 云台编码器机械零位，单位 rad
+    inline constexpr float BIG_YAW_ZERO_RAD = 0.602f;
+    inline constexpr float SMALL_YAW_ZERO_RAD = 3.15f;
+    inline constexpr float PITCH_ZERO_RAD = 0.50427f; // 水平零位待标定，仅用于关节反馈
+
+    // INS 俯仰目标限位与前馈衰减区，单位 rad
+    inline constexpr float PITCH_MIN_RAD = -0.35f;
+    inline constexpr float PITCH_MAX_RAD = 0.37f;
+    inline constexpr float PITCH_SOFT_ZONE_RAD = 0.08f;
+    static_assert(PITCH_MIN_RAD < PITCH_MAX_RAD && PITCH_SOFT_ZONE_RAD > 0.0f);
 
     // 云台 → 底盘
     struct GimbalToChassis {

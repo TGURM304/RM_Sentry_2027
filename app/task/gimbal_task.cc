@@ -99,13 +99,43 @@ static GimbalInput gimbal_input_update() {
     return input;
 }
 
+static bool motor_feedback_fresh(std::uint32_t now, std::uint32_t timestamp) {
+    return timestamp != 0 && now - timestamp <= MOTOR_TIMEOUT_MS;
+}
+
 static bool gimbal_motors_online(const GimbalInput& input) {
     for (const auto timestamp : {
              input.small_yaw.timestamp, input.pitch.timestamp, input.big_yaw.timestamp
          }) {
-        if (timestamp == 0 || input.now - timestamp > MOTOR_TIMEOUT_MS) return false;
+        if (!motor_feedback_fresh(input.now, timestamp)) return false;
     }
     return true;
+}
+
+static void send_gimbal_state(const GimbalInput& input) {
+    static float continuous_yaw = 0.0f;
+    const bool big_valid = motor_feedback_fresh(input.now, input.big_yaw.timestamp);
+    const bool small_valid = motor_feedback_fresh(input.now, input.small_yaw.timestamp);
+    const bool pitch_valid = motor_feedback_fresh(input.now, input.pitch.timestamp);
+    if (big_valid) {
+        continuous_yaw = app::unwrap_angle(input.big_yaw.pos - app::BIG_YAW_ZERO_RAD, continuous_yaw);
+    } else {
+        continuous_yaw = 0.0f;
+    }
+
+    // 无效关节填入非数值，避免把旧反馈当作新采样
+    host_serial::send(host_packets::GimbalState{
+        .timestamp = input.now,
+        .big_yaw_relative_angle = big_valid ? continuous_yaw : NAN,
+        .small_yaw_relative_angle = small_valid ? app::wrap_angle(input.small_yaw.angle - app::SMALL_YAW_ZERO_RAD) : NAN,
+        .pitch_relative_angle = pitch_valid ? app::wrap_angle(input.pitch.pos - app::PITCH_ZERO_RAD) : NAN,
+        .big_yaw_velocity = big_valid ? input.big_yaw.vel : NAN,
+        .small_yaw_velocity = small_valid ? input.small_yaw.speed : NAN,
+        .pitch_velocity = pitch_valid ? input.pitch.vel : NAN,
+        .big_yaw_torque = big_valid ? input.big_yaw.torque : NAN,
+        .small_yaw_torque = small_valid ? input.small_yaw.torque : NAN,
+        .pitch_torque = pitch_valid ? input.pitch.torque : NAN,
+    });
 }
 
 static bool shooter_motors_online(const GimbalInput& input) {
@@ -222,7 +252,7 @@ static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
         //发射机构控制
     }
 
-    const float center_error = std::remainder(input.small_yaw.angle - 3.15f, 6.2831853f);
+    const float center_error = std::remainder(input.small_yaw.angle - app::SMALL_YAW_ZERO_RAD, 6.2831853f);
     target.big_yaw_target_angle = input.big_yaw.pos + center_error;
 
     const float chassis_wz = (input.chassis.timestamp && input.now - input.chassis.timestamp <= 100)
@@ -239,9 +269,6 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     float pitch_accel_feedforward = 0.0f; //加速度前馈（总）
     float pitch_gravity_feedforward = 0.0f; //重力前馈
 
-    constexpr float kPitchMin = -0.35f; // -20.05°
-    constexpr float kPitchMax = 0.37f; // +21.20°
-    constexpr float kSoftZone = 0.08f; // 前馈衰减区
 
     static std::uint32_t dm_enable_ms = 0;
     if (input.now - dm_enable_ms >= 50) {
@@ -256,12 +283,12 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
         dm_enable_ms = input.now;
     }
 
-    target.pitch_target_angle = std::clamp(target.pitch_target_angle, kPitchMin, kPitchMax);
+    target.pitch_target_angle = std::clamp(target.pitch_target_angle, app::PITCH_MIN_RAD, app::PITCH_MAX_RAD);
     if (target.pitch_vel_ff_raw > 0.0f) {
-        target.pitch_vel_ff_raw *= std::clamp((kPitchMax - target.pitch_target_angle) / kSoftZone, 0.0f, 1.0f);
+        target.pitch_vel_ff_raw *= std::clamp((app::PITCH_MAX_RAD - target.pitch_target_angle) / app::PITCH_SOFT_ZONE_RAD, 0.0f, 1.0f);
     }
     else if (target.pitch_vel_ff_raw < 0.0f) {
-        target.pitch_vel_ff_raw *= std::clamp((target.pitch_target_angle - kPitchMin) / kSoftZone, 0.0f, 1.0f);
+        target.pitch_vel_ff_raw *= std::clamp((target.pitch_target_angle - app::PITCH_MIN_RAD) / app::PITCH_SOFT_ZONE_RAD, 0.0f, 1.0f);
     }
 
     pitch_speed_feedforward = pitch_vel_ff_lpf.update(0.92f * target.pitch_vel_ff_raw);
@@ -386,7 +413,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     //     imu.gyro[2],                       // i3：小 yaw 实际角速度，rad/s
     //     0.0f,                             // i4：追中目标偏角，rad
     //     std::remainder(
-    //         input.small_yaw.angle - 3.15f,
+    //         input.small_yaw.angle - app::SMALL_YAW_ZERO_RAD,
     //         6.2831853f
     //     ),                                // i5：实际偏离中点的角度，rad
     //     big_yaw_target_speed,              // i6：大 yaw 目标角速度，rad/s
@@ -424,6 +451,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     GimbalTarget target{};
 
     uint8_t cont = 0;
+    std::uint8_t feedback_ticks = 0;
     TickType_t wake = xTaskGetTickCount();
 
     for (;;) {
@@ -439,6 +467,11 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
         }
         for (unsigned i = 0; i < 4; ++i) packet.quaternion[i] = imu.q[i];
         host_serial::send(packet);
+        // 云台任务周期为 1 ms，关节反馈按 200 Hz 独立分频
+        if (++feedback_ticks == 5) {
+            feedback_ticks = 0;
+            send_gimbal_state(input);
+        }
 
         const bool rc_online = input.rc.valid && input.now - input.rc.timestamp <= 100;
         const bool motors_online = gimbal_motors_online(input);
@@ -489,7 +522,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
                 .vy = target.chassis_vy,
                 .wz = target.chassis_wz,
                 .relative_yaw = std::remainder(
-                    0.602f - input.big_yaw.pos,
+                    app::BIG_YAW_ZERO_RAD - input.big_yaw.pos,
                     6.2831853f
                 )
             };
