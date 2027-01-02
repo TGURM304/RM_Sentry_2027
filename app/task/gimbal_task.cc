@@ -76,12 +76,59 @@ struct GimbalTarget {
     float pitch_target_angle{}; // INS 俯仰角，rad
     float small_yaw_vel_ff{}; // rad/s
     float pitch_vel_ff_raw{}; // rad/s
-    float big_yaw_target_angle{}; // 大 yaw 电机编码器角度，rad
+    float big_yaw_target_angle{}; // RC: 大 yaw 编码器角，HOST: 大 yaw 惯性航向角，rad
     float big_yaw_vel_ff{}; // rad/s
+    bool big_yaw_spatial_mode{}; // false: RC 编码器位置闭环；true: HOST 惯性空间闭环
     float fric_left_target_speed{}, fric_right_target_speed{}, feeder_target_speed{}; // rad/s
     float chassis_vx{}, chassis_vy{}; // 大 yaw 参考系，m/s
     float chassis_wz{}; // rad/s
 };
+
+struct HostCommandState {
+    bool gimbal_active{};
+    std::uint32_t gimbal_rx_ms{};
+    host_packets::GimbalCommand gimbal{};
+
+    bool chassis_active{};
+    std::uint32_t chassis_rx_ms{};
+    host_packets::ChassisCommand chassis{};
+};
+
+static float big_yaw_spatial_angle(const GimbalInput& input) {
+    return input.imu.yaw_total_angle -
+           app::wrap_angle(input.small_yaw.angle - app::SMALL_YAW_ZERO_RAD);
+}
+
+static bool gimbal_command_finite(const host_packets::GimbalCommand& cmd) {
+    return std::isfinite(cmd.big_yaw_target_rad) &&
+           std::isfinite(cmd.big_yaw_vel_ff_radps) &&
+           std::isfinite(cmd.small_yaw_target_rad) &&
+           std::isfinite(cmd.small_yaw_vel_ff_radps) &&
+           std::isfinite(cmd.pitch_target_rad) &&
+           std::isfinite(cmd.pitch_vel_ff_radps);
+}
+
+static bool chassis_command_finite(const host_packets::ChassisCommand& cmd) {
+    return std::isfinite(cmd.forward_mps) &&
+           std::isfinite(cmd.left_mps) &&
+           std::isfinite(cmd.yaw_rate_radps);
+}
+
+static void host_command_receive(const GimbalInput& input, HostCommandState& host_state) {
+    host_packets::GimbalCommand gimbal_cmd{};
+    if (host_serial::receive(gimbal_cmd) && gimbal_command_finite(gimbal_cmd)) {
+        host_state.gimbal = gimbal_cmd;
+        host_state.gimbal_rx_ms = input.now;
+        host_state.gimbal_active = gimbal_cmd.valid_for_ms > 0;
+    }
+
+    host_packets::ChassisCommand chassis_cmd{};
+    if (host_serial::receive(chassis_cmd) && chassis_command_finite(chassis_cmd)) {
+        host_state.chassis = chassis_cmd;
+        host_state.chassis_rx_ms = input.now;
+        host_state.chassis_active = chassis_cmd.valid_for_ms > 0;
+    }
+}
 
 static GimbalInput gimbal_input_update() {
     GimbalInput input;
@@ -205,11 +252,14 @@ static void gimbal_init() {
     big_yaw.enable();
 }
 
-static void gimbal_control_reset(const GimbalInput& input, GimbalTarget& target) {
+static void gimbal_control_reset(const GimbalInput& input, ControlSource next_source, GimbalTarget& target) {
     target = {};
+    target.big_yaw_spatial_mode = (next_source == ControlSource::HOST);
     target.small_yaw_target_angle = input.imu.yaw_total_angle;
     target.pitch_target_angle = input.imu.pitch;
-    target.big_yaw_target_angle = input.big_yaw.pos;
+    target.big_yaw_target_angle = target.big_yaw_spatial_mode
+        ? big_yaw_spatial_angle(input)
+        : input.big_yaw.pos;
 
     pitch_angle_pid.clear();
     pitch_speed_pid.clear();
@@ -222,6 +272,12 @@ static void gimbal_control_reset(const GimbalInput& input, GimbalTarget& target)
     feeder_speed_pid.clear();
     pitch_vel_ff_lpf.clear();
     chassis_wz_ff_lpf.clear();
+}
+
+static void manual_chassis_update(const GimbalInput& input, GimbalTarget& target) {
+    target.chassis_vx = input.rc.rc_l[1] / 660.0f * 2.0f;
+    target.chassis_vy = -input.rc.rc_l[0] / 660.0f * 2.0f;
+    target.chassis_wz = -input.rc.reserved / 660.0f * 8.0f;
 }
 
 static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
@@ -241,9 +297,7 @@ static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
     target.pitch_vel_ff_raw = rc.rc_r[1] * 0.0064f;
     //云台控制
 
-    target.chassis_vx = rc.rc_l[1] / 660.0f * 2.;
-    target.chassis_vy = -rc.rc_l[0] / 660.0f * 2; //速度控制，1m/s
-    target.chassis_wz = -rc.reserved / 660.0f * 8;
+    manual_chassis_update(input, target);
 
     if (rc.s_r == 1) {
         target.fric_left_target_speed = -40.0f;
@@ -259,6 +313,78 @@ static void rc_target_update(const GimbalInput& input, GimbalTarget& target) {
         ? input.chassis.data.wz
         : chassis_wz_ff_lpf.update(target.chassis_wz);
     target.big_yaw_vel_ff = 0.90f * target.small_yaw_vel_ff - 1.0f * chassis_wz;
+}
+
+static void host_target_update(const GimbalInput& input, const HostCommandState& host_state, GimbalTarget& target) {
+    target.big_yaw_spatial_mode = true;
+    target.fric_left_target_speed = 0.0f;
+    target.fric_right_target_speed = 0.0f;
+    target.feeder_target_speed = 0.0f;
+    target.small_yaw_vel_ff = 0.0f;
+    target.pitch_vel_ff_raw = 0.0f;
+
+    // 摩擦轮由右拨杆控制常开（与 RC 逻辑一致），拨弹盘由上位机火控许可控制
+    const bool fric_enabled = (input.rc.s_r == 1);
+    if (fric_enabled) {
+        target.fric_left_target_speed = -40.0f;
+        target.fric_right_target_speed = 40.0f;
+    }
+
+    float host_big_yaw_vel_ff = 0.0f;
+    const bool gimbal_fresh = host_state.gimbal_active &&
+        host_state.gimbal.valid_for_ms > 0 &&
+        (input.now - host_state.gimbal_rx_ms) <= host_state.gimbal.valid_for_ms;
+    if (gimbal_fresh) {
+        const auto& cmd = host_state.gimbal;
+        if ((cmd.flags & host_packets::GimbalCommand::FLAG_BIG_YAW_VALID) != 0) {
+            target.big_yaw_target_angle = cmd.big_yaw_target_rad;
+            host_big_yaw_vel_ff = cmd.big_yaw_vel_ff_radps;
+        }
+        if ((cmd.flags & host_packets::GimbalCommand::FLAG_SMALL_YAW_VALID) != 0) {
+            target.small_yaw_target_angle = cmd.small_yaw_target_rad;
+            target.small_yaw_vel_ff = cmd.small_yaw_vel_ff_radps;
+        }
+        if ((cmd.flags & host_packets::GimbalCommand::FLAG_PITCH_VALID) != 0) {
+            target.pitch_target_angle = cmd.pitch_target_rad;
+            target.pitch_vel_ff_raw = cmd.pitch_vel_ff_radps;
+        }
+        if (fric_enabled && (cmd.flags & host_packets::GimbalCommand::FLAG_FIRE_PERMITTED) != 0) {
+            target.feeder_target_speed = -6.0f;
+        }
+    }
+
+    const bool chassis_fresh = host_state.chassis_active &&
+        host_state.chassis.valid_for_ms > 0 &&
+        (input.now - host_state.chassis_rx_ms) <= host_state.chassis.valid_for_ms;
+    // TODO 临时联调：HOST 下底盘仅由遥控器接管，恢复上位机导航时改为 false
+    constexpr bool manual_chassis_in_host = false;
+    if constexpr (manual_chassis_in_host) {
+        manual_chassis_update(input, target);
+    }
+    else if (chassis_fresh) {
+        target.chassis_vx = host_state.chassis.forward_mps;
+        target.chassis_vy = host_state.chassis.left_mps;
+        target.chassis_wz = host_state.chassis.yaw_rate_radps;
+    }
+    else {
+        target.chassis_vx = 0.0f;
+        target.chassis_vy = 0.0f;
+        target.chassis_wz = 0.0f;
+    }
+
+    const float speed = std::hypot(target.chassis_vx, target.chassis_vy);
+    if (speed > app::HOST_CHASSIS_MAX_SPEED_MPS) {
+        const float scale = app::HOST_CHASSIS_MAX_SPEED_MPS / speed;
+        target.chassis_vx *= scale;
+        target.chassis_vy *= scale;
+    }
+    target.chassis_wz = std::clamp(target.chassis_wz, -app::HOST_CHASSIS_MAX_WZ_RADPS,
+                                   app::HOST_CHASSIS_MAX_WZ_RADPS);
+
+    const float chassis_wz = (input.chassis.timestamp && input.now - input.chassis.timestamp <= 100)
+        ? input.chassis.data.wz
+        : chassis_wz_ff_lpf.update(target.chassis_wz);
+    target.big_yaw_vel_ff = host_big_yaw_vel_ff - chassis_wz;
 }
 
 static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target) {
@@ -312,6 +438,28 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     );
     //pitch控制以及计算
 
+    const float big_yaw_spatial = big_yaw_spatial_angle(input);
+    if (target.big_yaw_spatial_mode) {
+        const float rel_target = std::clamp(
+            app::wrap_angle(target.small_yaw_target_angle - big_yaw_spatial),
+            app::SMALL_YAW_MIN_RAD,
+            app::SMALL_YAW_MAX_RAD
+        );
+        target.small_yaw_target_angle = big_yaw_spatial + rel_target;
+        if (target.small_yaw_vel_ff > 0.0f) {
+            target.small_yaw_vel_ff *= std::clamp(
+                (app::SMALL_YAW_MAX_RAD - rel_target) / app::SMALL_YAW_SOFT_ZONE_RAD,
+                0.0f, 1.0f
+            );
+        }
+        else if (target.small_yaw_vel_ff < 0.0f) {
+            target.small_yaw_vel_ff *= std::clamp(
+                (rel_target - app::SMALL_YAW_MIN_RAD) / app::SMALL_YAW_SOFT_ZONE_RAD,
+                0.0f, 1.0f
+            );
+        }
+    }
+
     float small_yaw_target_speed = std::clamp(
         small_yaw_angle_pid.update(
             0.0f, std::remainder(target.small_yaw_target_angle - imu.yaw_total_angle, 6.2831853f)
@@ -324,10 +472,12 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     small_yaw.update(small_yaw_output);
     //小yaw控制以及计算
 
+    const float big_yaw_actual_angle =
+        target.big_yaw_spatial_mode ? big_yaw_spatial : big_yaw_feedback.pos;
     float big_yaw_target_speed = std::clamp(
         big_yaw_angle_pid.update(
             0.0f,
-            std::remainder(target.big_yaw_target_angle - big_yaw_feedback.pos, 6.2831853f)
+            std::remainder(target.big_yaw_target_angle - big_yaw_actual_angle, 6.2831853f)
         ) + target.big_yaw_vel_ff,
         -12.0f, 12.0f
     );
@@ -449,6 +599,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
     bool source_initialized = false;
     bool motors_were_online = false;
     GimbalTarget target{};
+    HostCommandState host_state{};
 
     uint8_t cont = 0;
     std::uint8_t feedback_ticks = 0;
@@ -459,8 +610,10 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
 
         // 上位机通信
         host_serial::process_rx();
+        host_command_receive(input, host_state);
         const auto& imu = input.imu;
         host_packets::Imu packet{};
+        packet.timestamp = imu.timestamp;
         for (unsigned i = 0; i < 3; ++i) {
             packet.accel[i] = imu.accel[i];
             packet.gyro[i] = imu.gyro[i];
@@ -477,7 +630,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
         const bool motors_online = gimbal_motors_online(input);
 
         ControlSource next_source;
-        // 左拨杆：1 为 RC，0 为保持，-1 为导航。
+        // 左拨杆：1 为 RC，0 为停止，-1 为 HOST
         if (motors_online && rc_online && input.rc.s_l == 1) {
             next_source = ControlSource::RC;
         }
@@ -491,7 +644,8 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
         const bool source_changed = !source_initialized || next_source != source ||
             motors_online != motors_were_online;
         if (source_changed) {
-            gimbal_control_reset(input, target);
+            gimbal_control_reset(input, next_source, target);
+            host_state = {};
             source = next_source;
             source_initialized = true;
         }
@@ -503,7 +657,7 @@ static void gimbal_control_update(const GimbalInput& input, GimbalTarget& target
                 rc_target_update(input, target);
                 break;
             case ControlSource::HOST:
-                // TODO: 还没写呢
+                host_target_update(input, host_state, target);
                 break;
             case ControlSource::STOP:
                 break;

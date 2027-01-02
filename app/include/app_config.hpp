@@ -77,6 +77,17 @@ namespace app {
     inline constexpr float PITCH_SOFT_ZONE_RAD = 0.08f;
     static_assert(PITCH_MIN_RAD < PITCH_MAX_RAD && PITCH_SOFT_ZONE_RAD > 0.0f);
 
+    // 小 yaw 相对大 yaw 机械限位与前馈衰减区（±50°），单位 rad
+    inline constexpr float SMALL_YAW_MIN_RAD = -50.0f * DEG_TO_RAD;
+    inline constexpr float SMALL_YAW_MAX_RAD = 50.0f * DEG_TO_RAD;
+    inline constexpr float SMALL_YAW_SOFT_ZONE_RAD = 0.10f;
+    static_assert(SMALL_YAW_MIN_RAD < SMALL_YAW_MAX_RAD && SMALL_YAW_SOFT_ZONE_RAD > 0.0f);
+
+    // HOST 模式底盘速度安全限幅，防止异常上位机指令直接饱和轮速
+    inline constexpr float HOST_CHASSIS_MAX_SPEED_MPS = 3.0f;
+    inline constexpr float HOST_CHASSIS_MAX_WZ_RADPS = 8.0f;
+    static_assert(HOST_CHASSIS_MAX_SPEED_MPS > 0.0f && HOST_CHASSIS_MAX_WZ_RADPS > 0.0f);
+
     // 云台 → 底盘
     struct GimbalToChassis {
         float vx{};           // m/s，驾驶参考系下向前为正
